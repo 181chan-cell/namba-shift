@@ -1,6 +1,12 @@
 // GitHub Pages 版：data.enc.json（パスワードで暗号化したシフト）を、この端末の中だけで復号して表示する
 (() => {
-  const LS = "nsv_key";
+  const LS = "nsv_key", ICON = "nsv_icon";
+  // アイコンは公開せず暗号データの中に入れてある。一度ひらいた端末では覚えておき、パスワード画面でも表示する
+  function showIcon(url) {
+    for (const el of document.querySelectorAll("img.appicon")) el.src = url;
+    for (const l of document.querySelectorAll('link[rel="apple-touch-icon"], link[rel="icon"]')) l.href = url;
+  }
+  try { const c = localStorage.getItem(ICON); if (c) showIcon(c); } catch {}
   const b64d = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   const b64e = (u) => btoa(String.fromCharCode(...u));
 
@@ -49,8 +55,8 @@
   function apply(p) {
     if (p.icon) {
       const url = `data:image/png;base64,${p.icon}`;
-      for (const el of document.querySelectorAll("img.appicon")) el.src = url;
-      for (const l of document.querySelectorAll('link[rel="apple-touch-icon"], link[rel="icon"]')) l.href = url;
+      showIcon(url);
+      try { localStorage.setItem(ICON, url); } catch {}
     }
     return p.data;
   }
