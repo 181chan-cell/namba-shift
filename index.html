@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ff79ae">
+<meta name="color-scheme" content="light">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="なんばシフト">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png" type="image/png">
+<link rel="stylesheet" href="style.css">
+<title>なんば店 お給仕予定</title>
+</head>
+<body>
+<header class="top">
+  <div class="title-row">
+    <h1>
+      <img class="appicon" src="icon-180.png" alt="" aria-hidden="true">
+      <label class="store-pill"><select id="store" aria-label="店舗"></select><span aria-hidden="true">▾</span></label>
+      <span class="title-text">お給仕予定</span>
+    </h1>
+    <button id="refresh" type="button" aria-label="アプリから更新">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+  <nav id="dates" class="dates" aria-label="日付"></nav>
+</header>
+
+<p id="status" class="status" role="status"></p>
+
+<main id="main">
+  <section id="favorites" class="favorites" aria-label="お気に入り"></section>
+  <section id="summary" class="summary" aria-label="お日様・お月様"></section>
+  <section class="panel">
+    <div class="panel-head">
+      <h2>タイムライン</h2>
+      <span class="legend"><i class="lg sun"></i>お日様 <i class="lg moon"></i>お月様</span>
+    </div>
+    <div id="chart" class="chart" aria-live="polite"></div>
+  </section>
+  <p class="note">♡ をタップでお気に入り登録 ・ 情報は予定です。実際と異なる場合があります。</p>
+</main>
+
+
+<div id="lock" class="lock" hidden>
+  <form autocomplete="on">
+    <img src="icon-180.png" alt="" class="appicon lock-icon">
+    <h2>♡ お給仕予定</h2>
+    <p>パスワードを入力してください</p>
+    <input type="password" name="password" autocomplete="current-password" required aria-label="パスワード">
+    <button type="submit">ひらく</button>
+    <p class="err" role="alert"></p>
+  </form>
+</div>
+<style>
+.lock{position:fixed;inset:0;z-index:50;display:grid;place-items:center;
+background:radial-gradient(circle at 12px 12px,rgb(255 121 174/.12) 2.2px,transparent 2.6px) 0 0/24px 24px,#fff3f8}
+.lock[hidden]{display:none}
+.lock form{box-sizing:border-box;width:min(88vw,340px);background:#fff;border:2px solid #ffd2e4;border-radius:24px;padding:28px 22px;
+box-shadow:0 6px 20px rgb(240 74 142/.15);text-align:center}
+.lock .lock-icon{width:72px;height:72px;border-radius:18px;margin:0 auto 10px;display:block}
+.lock h2{font-size:19px;margin:0 0 4px;color:#d63a7c}.lock p{font-size:12px;color:#a8899b;margin:0 0 18px}
+.lock input{width:100%;box-sizing:border-box;font:inherit;font-size:17px;padding:12px 14px;border:2px solid #ffd2e4;border-radius:14px;outline:none}
+.lock input:focus{border-color:#ff79ae}
+.lock button{margin-top:14px;width:100%;font:inherit;font-size:16px;font-weight:800;color:#fff;border:none;border-radius:999px;padding:12px;
+background:linear-gradient(135deg,#ff9cc4,#f8559a);box-shadow:0 4px 12px rgb(240 74 142/.3)}
+.lock .err{color:#e03a5c;font-weight:700;font-size:13px;margin:12px 0 0;min-height:1em}
+</style>
+<script src="boot.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
