@@ -374,6 +374,8 @@ async function init() {
 // 最初に開く画面の設定。店内の掲示板として開いているときは「店内に入る」を出さない
 $("start-view").value = localStorage.getItem("startView") === "list" ? "list" : "cafe";
 $("start-view").addEventListener("change", (e) => localStorage.setItem("startView", e.target.value));
+$("stick-mode").value = ["show", "hide"].includes(localStorage.getItem("stick")) ? localStorage.getItem("stick") : "auto";
+$("stick-mode").addEventListener("change", (e) => localStorage.setItem("stick", e.target.value));
 $("enter").hidden = top !== window;
 
 // 1分ごとに「いま」線と状態を更新
