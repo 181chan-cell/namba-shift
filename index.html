@@ -50,6 +50,7 @@ try { if (top === window && !new URLSearchParams(location.search).has("list") &&
     <div id="chart" class="chart" aria-live="polite"></div>
   </section>
   <p class="start-view"><label>最初に開く画面 <select id="start-view"><option value="cafe">バーチャル店内</option><option value="list">シフト一覧</option></select></label></p>
+  <p class="start-view"><label>店内のジョイスティック <select id="stick-mode"><option value="auto">自動（スマホだけ）</option><option value="show">表示</option><option value="hide">非表示</option></select></label></p>
   <p class="note">♡ をタップでお気に入り登録 ・ 情報は予定です。実際と異なる場合があります。</p>
 </main>
 
@@ -79,6 +80,6 @@ background:linear-gradient(135deg,#ff9cc4,#f8559a);box-shadow:0 4px 12px rgb(240
 .lock .err{color:#e03a5c;font-weight:700;font-size:13px;margin:12px 0 0;min-height:1em}
 </style>
 <script src="boot.js?v=21b9c7a60f"></script>
-<script src="app.js?v=61a8baa362"></script>
+<script src="app.js?v=3e6ccd24be"></script>
 </body>
 </html>
