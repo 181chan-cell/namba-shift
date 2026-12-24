@@ -10,7 +10,7 @@
     const g = c.getContext("2d", { willReadFrequently: true });
     if (dir === "left") { g.translate(c.width, 0); g.scale(-1, 1); }
     const p = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x + 1, y + 1, w, h); };
-    const v = { p, st, step, side: dir === "left" || dir === "right", up: dir === "up" };
+    const v = { p, cut: (x, y, w, h) => g.clearRect(x + 1, y + 1, w, h), st, step, side: dir === "left" || dir === "right", up: dir === "up" };
     v.both = (col, x, y, w, h) => { p(col, x, y, w, h); p(col, W - x - w, y, w, h); };  // 左右対称
     v.hair = st.hair.color; v.hi = mix(v.hair, "#ffffff", 0.24); v.lo = mix(v.hair, "#000000", 0.28); v.tip = st.hair.inner || v.lo;
     if (!v.up) backHair(v);
@@ -79,7 +79,6 @@
     if (s === "long" || s === "half_twin") back(33);
     if (s === "semi_long") back(28);
     if (s === "bob") back(23);
-    if (s === "short") back(21, 1);
     if (s === "twin") side ? lock(5, 10, 5, 19) : lock(3, 11, 5, 19);
     if (s === "half_twin") side ? lock(5, 10, 4, 12) : lock(4, 10, 4, 12);
     if (s === "low_twin") side ? lock(7, 18, 5, 9) : lock(5, 18, 5, 9);
@@ -90,13 +89,17 @@
     if (s === "double_bun") side ? p(hair, 8, 2, 6, 6) : both(hair, 5, 3, 6, 6);
   }
 
-  function head({ p, both, st, side, up, hair, hi, lo }) {
+  function head({ p, both, cut, st, side, up, hair, hi, lo }) {
+    const short = st.hair.style === "short", skin = SKIN;
     p(hair, 10, 4, 12, 2); p(hair, 8, 6, 16, 14); p(hair, 9, 5, 14, 1); p(hair, 9, 20, 14, 2);
     p(hi, 11, 7, 7, 1);
+    if (short) {  // えり足を短く刈る
+      if (side) { cut(8, 17, 4, 5); cut(12, 21, 2, 1); } else { cut(8, 17, 2, 5); cut(22, 17, 2, 5); if (up) { cut(10, 19, 12, 3); p(skin, 12, 19, 8, 3); } }
+    }
     if (up) { p(lo, 15, 8, 1, 5); return; }
     if (side) {
       p(SKIN, 14, 11, 10, 11); p(SKIN, 13, 15, 1, 4);
-      p(hair, 13, 10, 11, 3); p(hair, 14, 13, 3, 2); p(hair, 21, 13, 2, 1); p(hair, 11, 13, 2, 8);
+      p(hair, 13, 10, 11, 3); p(hair, 14, 13, 3, 2); p(hair, 21, 13, 2, 1); short ? (p(hair, 12, 13, 2, 4), p(skin, 12, 17, 2, 4)) : p(hair, 11, 13, 2, 8);
       p("#3a2430", 20, 15, 2, 4); p(WHITE, 21, 15, 1, 1); p("#f8a9b2", 17, 19, 3, 1); p("#c9606f", 22, 20, 1, 1);
     } else {
       p(SKIN, 10, 11, 12, 11); p(hair, 10, 21, 1, 1); p(hair, 21, 21, 1, 1);
@@ -155,5 +158,43 @@
       accessories: (prof.accessories || [{ type: "ribbon", color: RIBBONS[n(42) % 5], side: "both" }]).filter((a) => color.test(a.color)),
     };
   }
-  root.CafeSprites = { make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
+  // 着席しているお客さん。メイドが目立つよう、くすんだ色にする。frame: 0=ふつう 1=まばたき 2=飲む
+  const GUESTS = [
+    { hair: { style: "short", color: "#5a4d49" }, top: "#7f8a92", inner: "#c9c6c0", low: "#5d6067" },
+    { hair: { style: "short", color: "#3f3d42" }, top: "#8c8474", inner: "#bdb8ad", low: "#6a645c" },
+    { hair: { style: "bob", color: "#6b5850" }, top: "#a99aa0", inner: "#d5cfcc", low: "#85798a", skirt: true },
+    { hair: { style: "semi_long", color: "#4b4344" }, top: "#8f9c94", inner: "#d0d2ca", low: "#74807c", skirt: true },
+  ];
+  function guestSheet(look, dir, frame) {
+    const st = GUESTS[look], c = document.createElement("canvas"); c.width = W + 2; c.height = H + 2;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    if (dir === "left") { g.translate(c.width, 0); g.scale(-1, 1); }
+    const p = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x + 1, y + 1, w, h); };
+    const skin = "#f2d5c3", v = { p, both: p, cut: (x, y, w, h) => g.clearRect(x + 1, y + 1, w, h), st, side: true, up: false, hair: st.hair.color, hi: mix(st.hair.color, "#ffffff", 0.14), lo: mix(st.hair.color, "#000000", 0.2) };
+    v.tip = v.lo; backHair(v);
+    p(st.skirt ? skin : st.low, 22, 36, 3, 6); p("#4c464a", 22, 42, 5, 2);  // ひざ下と靴
+    p(st.top, 11, 23, 10, 11); p(st.inner, 18, 23, 3, 6);
+    p(st.low, 11, 33, 14, 4); if (st.skirt) p(mix(st.low, "#ffffff", 0.2), 11, 36, 13, 1);
+    head(v);
+    if (frame === 1) { p(SKIN, 20, 15, 2, 4); p("#3a2430", 20, 17, 2, 1); }
+    if (frame === 2) { p(mix(st.top, "#000000", 0.12), 15, 25, 7, 3); p(skin, 22, 22, 2, 4); p("#e6eef0", 23, 18, 4, 5); p("#c79a6b", 23, 20, 4, 3); }
+    else { p(mix(st.top, "#000000", 0.12), 14, 25, 3, 6); p(skin, 16, 30, 5, 2); }
+    outline(g, c);
+    return c;
+  }
+  const guestCache = {};
+  const guest = (look, dir, frame) => (guestCache[look + dir + frame] ??= guestSheet(look, dir, frame));
+  // 机の上の小物（16×14ドット）
+  const itemCache = {};
+  function item(kind) {
+    if (itemCache[kind]) return itemCache[kind];
+    const c = document.createElement("canvas"); c.width = 18; c.height = 16; const g = c.getContext("2d", { willReadFrequently: true });
+    const p = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x + 1, y + 1, w, h); };
+    if (kind === "drink") { p("#dff0f2", 5, 2, 6, 11); p("#7fc7a0", 5, 5, 6, 7); p("#fff", 6, 3, 4, 2); p("#e2727f", 9, 0, 1, 5); p("#a8e0c0", 6, 6, 1, 4); }
+    if (kind === "omurice") { p("#f6f3ee", 0, 9, 16, 3); p("#d9d4cc", 2, 12, 12, 1); p("#f6c945", 2, 4, 12, 6); p("#f6c945", 4, 3, 8, 1); p("#ffe08a", 4, 4, 5, 1); p("#d8433f", 5, 6, 2, 2); p("#d8433f", 9, 6, 2, 2); p("#d8433f", 6, 8, 4, 1); p("#d8433f", 7, 7, 2, 1); }
+    if (kind === "parfait") { p("#e8f1f4", 4, 4, 8, 6); p("#f3a9bd", 5, 6, 6, 2); p("#fff", 5, 2, 6, 3); p("#d8433f", 7, 0, 2, 2); p("#b78a5a", 10, 0, 1, 4); p("#dbe6ea", 7, 10, 2, 2); p("#dbe6ea", 5, 12, 6, 1); }
+    outline(g, c);
+    return (itemCache[kind] = c);
+  }
+  root.CafeSprites = { guest, item, make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
 })(globalThis);
