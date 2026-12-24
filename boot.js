@@ -1,6 +1,8 @@
 // GitHub Pages 版：data.enc.json（パスワードで暗号化したシフト）を、この端末の中だけで復号して表示する
 (() => {
   const LS = "nsv_key", ICON = "nsv_icon";
+  const me = document.currentScript, base = new URL(".", me.src);  // 店内ページ（cafe/）からも同じ場所のデータを読む
+  let raw = null;  // 今ひらいている鍵（素材の復号にも使う）
   // アイコンは公開せず暗号データの中に入れてある。一度ひらいた端末では覚えておき、パスワード画面でも表示する
   function showIcon(url) {
     for (const el of document.querySelectorAll("img.appicon")) el.src = url;
@@ -11,7 +13,7 @@
   const b64e = (u) => btoa(String.fromCharCode(...u));
 
   async function fetchEnc() {
-    const r = await fetch(`data.enc.json?t=${Date.now()}`, { cache: "no-store" });
+    const r = await fetch(new URL(`data.enc.json?t=${Date.now()}`, base), { cache: "no-store" });
     if (!r.ok) throw new Error("データを読み込めませんでした。少し待ってから開き直してください");
     return r.json();
   }
@@ -38,9 +40,10 @@
         e.preventDefault();
         btn.disabled = true; btn.textContent = "ひらいています…"; err.textContent = "";
         try {
-          const raw = await derive(f.password.value, enc);
-          const payload = await decrypt(raw, enc);
-          localStorage.setItem(LS, JSON.stringify({ k: b64e(raw), salt: enc.salt, exp: Date.now() + 30 * 864e5 }));
+          const key = await derive(f.password.value, enc);
+          const payload = await decrypt(key, enc);
+          raw = key;
+          localStorage.setItem(LS, JSON.stringify({ k: b64e(key), salt: enc.salt, exp: Date.now() + 30 * 864e5 }));
           f.password.value = ""; lock.hidden = true;
           resolve(payload);
         } catch {
@@ -64,10 +67,17 @@
     const enc = await fetchEnc();
     const s = saved();
     if (s && s.salt === enc.salt) {
-      try { return apply(await decrypt(b64d(s.k), enc)); } catch {}
+      try { const key = b64d(s.k), p = await decrypt(key, enc); raw = key; return apply(p); } catch {}
     }
     localStorage.removeItem(LS);
     return apply(await ask(enc));
   }
-  window.NSV = { load, logout() { localStorage.removeItem(LS); location.reload(); } };
+  // 店内の画像・セリフ・座標（load() のあとに呼ぶ）
+  async function assets() {
+    if (!raw) throw new Error("パスワードの確認が終わっていません");
+    const r = await fetch(new URL(`assets.enc.json?v=${me.dataset.assets}`, base));
+    if (!r.ok) throw new Error("少し待ってから開き直してください");
+    return decrypt(raw, await r.json());
+  }
+  window.NSV = { load, assets, logout() { localStorage.removeItem(LS); location.reload(); } };
 })();
