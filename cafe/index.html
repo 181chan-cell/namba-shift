@@ -12,7 +12,7 @@
 <link rel="manifest" href="../manifest.webmanifest">
 <link rel="apple-touch-icon" href="../icon-180.png">
 <link rel="icon" href="../icon-180.png" type="image/png">
-<link rel="stylesheet" href="style.css?v=5c83049283">
+<link rel="stylesheet" href="style.css?v=59680f8200">
 <title>なんば店（試作）</title>
 </head>
 <body>
@@ -22,6 +22,14 @@
   <strong>なんば店</strong><span id="slot"></span><span id="staff"></span><span class="tag" id="tag">試作</span>
 </header>
 <button id="open-list" type="button">シフト一覧</button>
+<div id="zoom" class="zoom" role="group" aria-label="店内の拡大・縮小">
+  <button id="zoom-in" type="button" aria-label="拡大">＋</button>
+  <button id="zoom-out" type="button" aria-label="縮小">－</button>
+  <button id="zoom-fit" type="button" aria-label="全体表示と元の大きさを切り替え">全体</button>
+</div>
+<div id="stick" aria-hidden="true"><i id="knob"></i></div>
+<div id="stick-hint" aria-hidden="true" hidden><i></i>ここをドラッグで移動</div>
+<button id="act" type="button"></button>
 <section id="notice" class="notice" role="status" hidden>
   <b id="notice-title"></b><span id="notice-next"></span><span id="notice-names"></span>
 </section>
@@ -68,11 +76,11 @@ box-shadow:0 6px 20px rgb(240 74 142/.15);text-align:center}
 background:linear-gradient(135deg,#ff9cc4,#f8559a);box-shadow:0 4px 12px rgb(240 74 142/.3)}
 .lock .err{color:#e03a5c;font-weight:700;font-size:13px;margin:12px 0 0;min-height:1em}
 </style>
-<script src="../boot.js?v=21b9c7a60f" data-assets="902e44de0a"></script>
+<script src="../boot.js?v=21b9c7a60f" data-assets="583b220a18"></script>
 <script src="dialogue.js?v=556b27ec62"></script>
-<script src="roster.js?v=0bf49bcb26"></script>
-<script src="sprites.js?v=64998cc940"></script>
+<script src="roster.js?v=500bc61d96"></script>
+<script src="sprites.js?v=ee18df2c33"></script>
 <script src="light.js?v=a56d515bf7"></script>
-<script src="cafe.js?v=ecd676c7c2"></script>
+<script src="cafe.js?v=4d6de1eb74"></script>
 </body>
 </html>
