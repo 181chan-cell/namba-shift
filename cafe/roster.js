@@ -53,3 +53,45 @@
   }
   root.CafeRoster = { hash, iso, shiftsOf, onDuty, place, closedInfo };
 })(globalThis);
+
+// 操作の計算だけを集めた部分（画面に依存しない）。Node からもテストできる
+(function (root) {
+  const DEAD = 0.12, R = 56;  // デッドゾーンの割合、スティックの半径(px)
+  // 指のずれ → 進む向きと速さ（0.55〜1.0倍）。デッドゾーン内は null
+  function stickVector(dx, dy, radius = R) {
+    const d = Math.hypot(dx, dy), m = Math.min(1, d / radius);
+    if (m <= DEAD) return null;
+    return { x: dx / d, y: dy / d, rate: 0.55 + 0.45 * ((m - DEAD) / (1 - DEAD)) };
+  }
+  // 4方向の向き。斜め45度付近でちらつかないよう、今の向きを少し優先する
+  function facing(dx, dy, cur) {
+    const k = cur === "left" || cur === "right" ? 0.8 : 1.25;
+    return Math.abs(dx) > Math.abs(dy) * k ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
+  }
+  // 壁ずり。最大4pxずつ、X軸とY軸を別々に動かす。角に少しだけ当たったときは横へずらして通す
+  function slide(pos, dx, dy, dist, free, circle) {
+    const n = Math.max(1, Math.ceil(dist / 4)), sx = (dx * dist) / n, sy = (dy * dist) / n, s = dist / n;
+    for (let i = 0; i < n; i++) {
+      const hit = circle && circle(pos.x + sx, pos.y + sy);
+      if (hit) {  // メイドは楕円なので、ふちに沿って回り込む
+        const u = (pos.x + sx - hit.x) / hit.rx, v = (pos.y + sy - hit.y) / hit.ry, l = Math.hypot(u, v) || 1;
+        const x = hit.x + (u / l) * hit.rx * 1.002, y = hit.y + (v / l) * hit.ry * 1.002;
+        if (l > 0.3 && free(x, y)) { pos.x = x; pos.y = y; continue; }
+      }
+      const okX = sx && free(pos.x + sx, pos.y); if (okX) pos.x += sx;
+      const okY = sy && free(pos.x, pos.y + sy); if (okY) pos.y += sy;
+      if (sx && !okX && Math.abs(sy) <= Math.abs(sx) * 0.4) nudge(pos, "y", Math.sign(sx) * 4, s, free);
+      else if (sy && !okY && Math.abs(sx) <= Math.abs(sy) * 0.4) nudge(pos, "x", Math.sign(sy) * 4, s, free);
+    }
+  }
+  function nudge(pos, axis, ahead, s, free) {
+    const at = (o, a) => (axis === "y" ? free(pos.x + a, pos.y + o) : free(pos.x + o, pos.y + a));
+    for (let o = 2; o <= 10; o += 2) for (const q of [1, -1]) if (at(q * o, ahead) && at(q * Math.min(s, o), 0)) { pos[axis] += q * Math.min(s, o); return; }
+  }
+  // 次に進むズーム段階
+  function nextZoom(cur, fit, dir) {
+    const steps = [...new Set([fit, 0.6, 1, 1.5, 2])].filter((z) => z >= fit).sort((a, b) => a - b);
+    return dir > 0 ? steps.find((z) => z > cur * 1.02) ?? steps.at(-1) : steps.findLast((z) => z < cur * 0.98) ?? steps[0];
+  }
+  root.CafeControls = { stickVector, facing, slide, nextZoom, R };
+})(globalThis);
