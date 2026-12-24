@@ -4,13 +4,15 @@ const $ = (id) => document.getElementById(id);
 const DEBUG = new URLSearchParams(location.search).has("debug");  // ?debug で当たり判定を表示
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const cv = $("view"), g = cv.getContext("2d");
-const CELL = 10, FOOT_W = 11, FOOT_H = 8, SPEED = 260, SCALE = 3.5;  // SCALE: ドット絵1ドット → 背景の何px
-const GUIDE = matchMedia("(pointer: coarse)").matches
-  ? "床をタップで移動。メイドや掲示板をタップすると、近くまで歩きます"
-  : "WASD・矢印キー・クリックで移動。Space / Enter で話す・調べる";
+const CELL = 10, FOOT_W = 11, FOOT_H = 8, SPEED = 260, SCALE = 2.1;  // SCALE: ドット絵1ドット → 背景の何px
+const MAID_RX = 31, MAID_RY = 18;  // メイドの足元の当たり判定（ご主人様の足の大きさ込みの楕円）
+const coarse = matchMedia("(pointer: coarse)");
+const GUIDE = () => document.body.classList.contains("touch")
+  ? "床やメイドのタップでも歩けます。2本指で拡大・縮小"
+  : "WASD・矢印キー・クリックで移動。Space / Enter で話す・調べる。ホイールで拡大・縮小";
 
-let map, bg, db, light, cam = { x: 0, y: 0, s: 1, w: 0, h: 0 };
-let grid, gw, gh;
+let map, bg, db, light, cam = { x: 0, y: 0, s: 1, to: 1, w: 0, h: 0, ox: 0, oy: 0, mode: "auto" };  // to: 目標の倍率, ox/oy: 見回し中のずれ
+let grid, gw, gh, casts = {};
 const me = { x: 0, y: 0, dir: "up", walk: 0, path: [], goal: null, sprite: null };
 let maids = [], near = null, talking = null, listOpen = false;
 const keys = new Set();
@@ -42,7 +44,7 @@ function syncRoster() {
   const old = new Map(maids.map((m) => [m.name, m]));
   maids = placed.map((p) => ({
     ...p, kind: "maid", fav: mine.has(`${STORE}|${p.name}`), last: old.get(p.name)?.last ?? null,
-    sprite: old.get(p.name)?.sprite ?? CafeSprites.make(CafeSprites.lookFor(CafeRoster.hash(p.name))),
+    sprite: old.get(p.name)?.sprite ?? CafeSprites.make(CafeSprites.lookFor(CafeRoster.hash(p.name), casts[`${STORE}|${p.name}`])),
   }));
   closed = !count; near = null; me.goal = null; me.path = [];
   $("staff").textContent = count ? `お給仕中 ${count}人` : "閉店中";
@@ -73,8 +75,9 @@ async function loadShifts() {
 
 // ---------- 当たり判定と経路 ----------
 const inRect = (x, y, [rx, ry, w, h]) => x >= rx && x <= rx + w && y >= ry && y <= ry + h;
-const pointFree = (x, y) => map.walk.some((r) => inRect(x, y, r)) && !map.solid.some((r) => inRect(x, y, r)) && !maids.some((a) => Math.abs(x - a.x) < 20 && Math.abs(y - a.y) < 10);
-const free = (x, y) => [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].every(([a, b]) => pointFree(x + a * FOOT_W, y + b * FOOT_H));
+const pointFree = (x, y) => map.walk.some((r) => inRect(x, y, r)) && !map.solid.some((r) => inRect(x, y, r));
+const maidAt = (x, y) => { const m = maids.find((a) => ((x - a.x) / MAID_RX) ** 2 + ((y - a.y) / MAID_RY) ** 2 < 1); return m && { x: m.x, y: m.y, rx: MAID_RX, ry: MAID_RY }; };
+const free = (x, y) => !maidAt(x, y) && [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].every(([a, b]) => pointFree(x + a * FOOT_W, y + b * FOOT_H));
 function buildGrid() {
   gw = Math.ceil(map.size[0] / CELL); gh = Math.ceil(map.size[1] / CELL);
   grid = new Uint8Array(gw * gh);
@@ -138,7 +141,7 @@ function findNear() {
 }
 function interact(t) {
   if (!t) return;
-  me.path = []; me.goal = null; keys.clear();
+  me.path = []; me.goal = null; stopInput();
   const dx = t.x - me.x, dy = t.y - me.y;
   me.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
   t.kind === "board" ? openList() : say(t);
@@ -154,7 +157,7 @@ function say(m) {
   $("talk-info").textContent = `${db.spots[m.spot].label}・${CafeDialogue.hhmm(m.shift.start)}〜${CafeDialogue.hhmm(m.shift.end)}`;
   const el = $("talk-text"), chars = [...line.text];
   el.setAttribute("aria-label", line.text);
-  $("talk").hidden = false; $("open-list").hidden = true; $("help").classList.add("off");
+  $("talk").hidden = false; document.body.classList.add("talking"); $("help").classList.add("off");
   $("talk-next").focus({ preventScroll: true });
   clearInterval(typing);
   if (reduceMotion.matches) { el.textContent = line.text; return; }
@@ -163,12 +166,12 @@ function say(m) {
 }
 function closeTalk() {
   clearInterval(typing); talking = null;
-  $("talk").hidden = true; $("open-list").hidden = false; cv.focus({ preventScroll: true });
+  $("talk").hidden = true; document.body.classList.remove("talking"); cv.focus({ preventScroll: true });
   syncRoster();
 }
 function openList() {
   if (talking) closeTalk();
-  listOpen = true; keys.clear(); me.path = []; me.goal = null;
+  listOpen = true; stopInput(); me.path = []; me.goal = null;
   const f = $("list-frame");
   if (!f.src) {
     f.addEventListener("load", () => f.contentWindow.addEventListener("keydown", (e) => { if (e.key === "Escape") closeList(); }));
@@ -178,6 +181,7 @@ function openList() {
 }
 function closeList() {
   listOpen = false; $("list").hidden = true; cv.focus({ preventScroll: true });
+  applyTouch(document.body.classList.contains("touch") || coarse.matches);
   loadShifts().then(syncRoster);  // 一覧で更新や♡登録をしたかもしれないので読み直す
 }
 
@@ -191,18 +195,112 @@ addEventListener("keydown", (e) => {
   else if ((e.code === "Space" || e.key === "Enter") && e.target.tagName !== "BUTTON") { if (!e.repeat) interact(near); e.preventDefault(); }
 });
 addEventListener("keyup", (e) => { if (MOVE[e.code]) keys.delete(MOVE[e.code]); });
-addEventListener("blur", () => keys.clear());
-cv.addEventListener("pointerup", (e) => {
+addEventListener("blur", () => stopInput());
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopInput(); });
+
+// 指・マウス。1本目が左下ならスティック、2本になったらピンチ、動かさず離したらタップ
+const pts = new Map();
+let stick = null, pinch = null;  // stick: { id, bx, by, x, y, on }
+const stickMode = () => { try { return localStorage.getItem("stick") || "auto"; } catch { return "auto"; } };
+const stickOn = (e) => stickMode() === "show" || (stickMode() === "auto" && e.pointerType !== "mouse");
+const inStickZone = (x, y) => x > 24 && x < cam.w / 2 && y > cam.h * 0.4;
+function applyTouch(on = coarse.matches) {
+  document.body.classList.toggle("touch", stickMode() === "show" || (stickMode() === "auto" && on));
+  $("help").textContent = GUIDE();
+}
+function drawStick() {
+  const el = $("stick");
+  el.className = stick ? (stick.on ? "on" : "ready") : "";
+  if (!stick) return;
+  const dx = stick.x - stick.bx, dy = stick.y - stick.by, k = Math.min(1, CafeControls.R / (Math.hypot(dx, dy) || 1));
+  el.style.transform = `translate(${stick.bx}px, ${stick.by}px)`;
+  $("knob").style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+}
+function endStick() { stick = null; drawStick(); }
+function stopInput() { keys.clear(); endStick(); pinch = null; for (const p of pts.values()) p.role = "dead"; }
+function startPinch() {
+  const [a, b] = [...pts.values()];
+  endStick(); me.path = []; me.goal = null; a.role = b.role = "pinch";
+  pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+}
+cv.addEventListener("pointerdown", (e) => {
+  if (!map || listOpen || (e.pointerType === "mouse" && e.button)) return;
+  if (e.pointerType === "touch") applyTouch(true);
+  try { cv.setPointerCapture(e.pointerId); } catch {}
+  const p = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, role: "tap" };
+  if (pts.size && [...pts.values()].some((q) => q.role === "dead")) p.role = "dead";  // ピンチの残り指があるうちは無視
+  pts.set(e.pointerId, p);
+  if (talking || p.role === "dead") return;
+  if (pts.size === 2) return startPinch();
+  if (pts.size > 2) { p.role = "dead"; return; }
+  if (stickOn(e) && inStickZone(p.x, p.y)) { p.role = "stick"; stick = { id: e.pointerId, bx: p.x, by: p.y, x: p.x, y: p.y, on: false }; drawStick(); }
+});
+cv.addEventListener("pointermove", (e) => {
+  const p = pts.get(e.pointerId); if (!p) return;
+  p.x = e.clientX; p.y = e.clientY;
+  if (p.role === "tap" && Math.hypot(p.x - p.sx, p.y - p.sy) > 12) p.role = "drag";  // 大きく動いたらタップにしない
+  if (p.role === "pinch" && pinch) {
+    const [a, b] = [...pts.values()].filter((q) => q.role === "pinch");
+    const d = Math.hypot(a.x - b.x, a.y - b.y) || 1, mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    zoomAt(cam.s * (d / pinch.d), pinch.mx, pinch.my, mx, my);
+    pinch = { d, mx, my };
+  }
+  if (p.role === "stick" && stick) {
+    stick.x = p.x; stick.y = p.y;
+    if (!stick.on && Math.hypot(p.x - p.sx, p.y - p.sy) >= 10) { stick.on = true; me.path = []; me.goal = null; $("help").classList.add("off"); try { localStorage.setItem("stickUsed", "1"); } catch {} $("stick-hint").hidden = true; }
+    const dx = stick.x - stick.bx, dy = stick.y - stick.by, over = Math.hypot(dx, dy) - CafeControls.R;
+    if (over > 0) { const l = Math.hypot(dx, dy); stick.bx += (dx / l) * over; stick.by += (dy / l) * over; }  // 円も指についていく
+    drawStick();
+  }
+});
+function endPointer(e, cancelled) {
+  const p = pts.get(e.pointerId); if (!p) return;
+  pts.delete(e.pointerId);
+  if (p.role === "pinch") { pinch = null; for (const q of pts.values()) q.role = "dead"; return; }
+  const tapped = !cancelled && (p.role === "tap" || (p.role === "stick" && stick && !stick.on));
+  if (p.role === "stick") endStick();
+  if (tapped) tap(e.clientX, e.clientY);
+}
+cv.addEventListener("pointerup", (e) => endPointer(e, false));
+cv.addEventListener("pointercancel", (e) => endPointer(e, true));
+cv.addEventListener("lostpointercapture", (e) => endPointer(e, true));
+function tap(px, py) {
   if (!map || listOpen) return;
   if (talking) return closeTalk();
-  const x = e.clientX / cam.s + cam.x, y = e.clientY / cam.s + cam.y;
-  const hit = targets().find((t) => Math.abs(x - t.x) < 45 && y > t.y - 135 && y < t.y + 15);
+  const x = px / cam.s + cam.x, y = py / cam.s + cam.y, pad = Math.max(45, 22 / cam.s);  // 縮小中もタップしやすい広さを保つ
+  const hit = targets().filter((t) => Math.abs(x - t.x) < pad && y > t.y - 135 && y < t.y + Math.max(15, 12 / cam.s)).sort((a, b) => Math.abs(x - a.x) - Math.abs(x - b.x))[0];
   $("help").classList.add("off");
   if (hit) {
-    if (findNear() === hit) return interact(hit);
+    if (Math.hypot(hit.x - me.x, hit.y - me.y) <= hit.reach) return interact(hit);
     me.path = findPath(...hit.stand); me.goal = hit;
   } else { me.path = findPath(x, y); me.goal = null; }
-});
+}
+// スティックを押したままでも反応するように、押した瞬間に実行する
+$("act").addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+$("act").addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button) return; e.preventDefault(); if (near && !talking && !listOpen) interact(near); });
+$("act").addEventListener("click", (e) => { if (!e.detail && near && !talking && !listOpen) interact(near); });  // キーボード・読み上げ用
+for (const n of ["gesturestart", "gesturechange"]) document.addEventListener(n, (e) => e.preventDefault(), { passive: false });
+
+// ---------- ズーム ----------
+const fitZoom = () => Math.min(cam.w / map.size[0], cam.h / map.size[1]);
+const autoZoom = () => Math.max(0.62, Math.min(1.1, cam.w / 1300));
+const clampZoom = (z) => Math.max(Math.min(fitZoom(), 0.6), Math.min(2, z));
+// 画面の (px,py) に見えている場所が、新しい倍率で (qx,qy) に来るようにする
+function zoomAt(z, px, py, qx = px, qy = py) {
+  const wx = px / cam.s + cam.x, wy = py / cam.s + cam.y;
+  cam.s = cam.to = clampZoom(z); cam.mode = "free";
+  const [fx, fy] = follow();
+  const [x, y] = clampCam(wx - qx / cam.s, wy - qy / cam.s);
+  cam.x = x; cam.y = y; cam.ox = x - fx; cam.oy = y - fy;
+}
+function setZoom(z, mode = "free") { cam.to = clampZoom(z); cam.mode = mode; if (reduceMotion.matches) cam.s = cam.to; }
+cv.addEventListener("wheel", (e) => {
+  e.preventDefault(); if (!map || listOpen || talking) return;
+  zoomAt(cam.s * Math.exp(-Math.max(-60, Math.min(60, e.deltaY * (e.deltaMode ? 20 : 1))) * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX, e.clientY);
+}, { passive: false });
+$("zoom-in").onclick = () => setZoom(CafeControls.nextZoom(cam.to, clampZoom(0), 1));
+$("zoom-out").onclick = () => setZoom(CafeControls.nextZoom(cam.to, clampZoom(0), -1));
+$("zoom-fit").onclick = () => { cam.ox = cam.oy = 0; cam.mode === "fit" ? setZoom(autoZoom(), "auto") : setZoom(fitZoom(), "fit"); };
 $("talk-next").onclick = () => talking && say(talking);
 $("talk-close").onclick = closeTalk;
 $("open-list").onclick = openList;
@@ -212,20 +310,22 @@ $("list-close").onclick = closeList;
 function step(dt) {
   if (talking || listOpen) { me.walk = 0; return; }
   let dx = (keys.has("right") ? 1 : 0) - (keys.has("left") ? 1 : 0), dy = (keys.has("down") ? 1 : 0) - (keys.has("up") ? 1 : 0);
-  let dist = SPEED * dt;
+  let dist = SPEED * dt, rate = 1;
   const ox = me.x, oy = me.y;
-  if (dx || dy) {
-    const n = Math.hypot(dx, dy); dx /= n; dy /= n;
-    if (free(me.x + dx * dist, me.y)) me.x += dx * dist;
-    if (free(me.x, me.y + dy * dist)) me.y += dy * dist;
+  const v = stick?.on ? CafeControls.stickVector(stick.x - stick.bx, stick.y - stick.by) : dx || dy ? { x: dx / Math.hypot(dx, dy), y: dy / Math.hypot(dx, dy), rate: 1 } : null;
+  if (v) {
+    dx = v.x; dy = v.y; rate = v.rate;
+    CafeControls.slide(me, dx, dy, dist * rate, free, maidAt);
   } else while (me.path.length && dist > 0) {
     const [tx, ty] = me.path[0], d = Math.hypot(tx - me.x, ty - me.y);
     dx = tx - ox; dy = ty - oy;
     if (d <= dist) { me.x = tx; me.y = ty; dist -= d; me.path.shift(); }
     else { me.x += ((tx - me.x) / d) * dist; me.y += ((ty - me.y) / d) * dist; dist = 0; }
   }
-  if (dx || dy) me.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
-  me.walk = me.x !== ox || me.y !== oy ? me.walk + dt : 0;
+  if (dx || dy) me.dir = CafeControls.facing(dx, dy, me.dir);
+  const moved = Math.hypot(me.x - ox, me.y - oy) > 0.05;
+  me.walk = moved ? me.walk + dt * rate : 0;
+  if (moved) { const k = Math.exp(-dt * 6); cam.ox *= k; cam.oy *= k; }  // 歩き出したら、見回しからご主人様に戻る
   near = findNear();
   if (me.goal && !me.path.length) { const t = me.goal; me.goal = null; if (Math.hypot(t.x - me.x, t.y - me.y) <= t.reach + 20) interact(t); }
 }
@@ -235,7 +335,8 @@ function resize() {
   const dpr = Math.min(devicePixelRatio || 1, 2);
   cam.w = innerWidth; cam.h = innerHeight;
   cv.width = Math.round(cam.w * dpr); cv.height = Math.round(cam.h * dpr);
-  cam.s = Math.max(0.62, Math.min(1.1, cam.w / 1300)); cam.dpr = dpr;
+  cam.dpr = dpr;
+  cam.s = cam.to = cam.mode === "auto" ? autoZoom() : cam.mode === "fit" ? fitZoom() : clampZoom(cam.to);
 }
 function label(text, x, y, { size = 13, bg: back = "rgb(255 255 255 / .94)", ink = "#4a3543" } = {}) {
   const fs = size / cam.s;  // 縮小表示でも文字の大きさは変えない
@@ -247,9 +348,9 @@ function label(text, x, y, { size = 13, bg: back = "rgb(255 255 255 / .94)", ink
 function drawChar(a, dir, stepNo, bob) {
   const w = CafeSprites.W * SCALE, h = CafeSprites.H * SCALE;
   g.fillStyle = "rgb(60 40 60 / .22)"; g.beginPath(); g.ellipse(a.x, a.y - 1, 24, 8, 0, 0, 7); g.fill();
-  g.imageSmoothingEnabled = false;
+  g.imageSmoothingEnabled = SCALE * cam.s * cam.dpr < 1;  // 1ドットが1画素より小さい全体表示のときだけ、なめらかに
   g.drawImage(a.sprite(dir, stepNo), a.x - w / 2, a.y - h + 5 + bob, w, h);
-  g.imageSmoothingEnabled = true;
+  g.imageSmoothingEnabled = smoothBg();
 }
 function drawBoard() {
   const { x, y } = map.board;
@@ -258,16 +359,24 @@ function drawBoard() {
   g.fillStyle = "#ff79ae"; g.fillRect(x - 39, y - 73, 78, 11);
   for (let i = 0; i < 3; i++) { g.fillStyle = "#d9c7d0"; g.fillRect(x - 34, y - 56 + i * 10, 14, 5); g.fillStyle = i % 2 ? "#8b74f0" : "#ff9a5c"; g.fillRect(x - 16 + i * 6, y - 56 + i * 10, 34, 5); }
 }
+const smoothBg = () => cam.s * cam.dpr < 1.5;  // 背景は、大きく見せるときだけくっきり
 const copyBg = ([x, y, w, h]) => g.drawImage(bg, x, y, w, h, x, y, w, h);
-function draw(t) {
+// ご主人様を中心にしたときのカメラ位置（端では止まる）。会話中は、下のウィンドウに隠れないように少し上へ寄せる
+function follow() {
+  const vw = cam.w / cam.s, vh = cam.h / cam.s;
+  return clampCam(me.x - vw / 2, me.y - 50 + (talking ? vh * 0.2 : 0) - vh / 2);
+}
+function clampCam(x, y) {
   const vw = cam.w / cam.s, vh = cam.h / cam.s, [W, H] = map.size;
-  cam.x = vw >= W ? (W - vw) / 2 : Math.max(0, Math.min(W - vw, me.x - vw / 2));
-  // 会話中は、下のウィンドウに隠れないように少し上へ寄せる
-  const fy = me.y - 50 + (talking ? vh * 0.2 : 0);
-  cam.y = vh >= H ? (H - vh) / 2 : Math.max(0, Math.min(H - vh + (talking ? vh * 0.3 : 0), fy - vh / 2));
+  return [vw >= W ? (W - vw) / 2 : Math.max(0, Math.min(W - vw, x)), vh >= H && !talking ? (H - vh) / 2 : Math.max(Math.min(0, (H - vh) / 2), Math.min(Math.max(0, H - vh) + (talking ? vh * 0.3 : 0), y))];
+}
+function draw(t) {
+  const [fx, fy] = follow();
+  [cam.x, cam.y] = clampCam(fx + cam.ox, fy + cam.oy);
   const k = cam.s * cam.dpr;
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = "#14131d"; g.fillRect(0, 0, cv.width, cv.height);
   g.setTransform(k, 0, 0, k, -Math.round(cam.x * k), -Math.round(cam.y * k));
+  g.imageSmoothingEnabled = smoothBg(); g.imageSmoothingQuality = k < 0.7 ? "high" : "low";  // 高品質は重いので、大きく縮小するときだけ
   g.drawImage(bg, 0, 0);
 
   // 足元の位置が奥のものから順に描く。家具は背景から切り抜いて重ねる
@@ -284,9 +393,11 @@ function draw(t) {
     const under = me.x + 40 > r[0] && me.x - 40 < r[0] + r[2] && me.y > r[1] && me.y - 105 < r[1] + r[3];
     g.globalAlpha = under ? 0.45 : 1; copyBg(r); g.globalAlpha = 1;
   }
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "low";
   CafeLight.paint(g, light, map.size, CafeLight.nightness(clock()), t, { closed, still: reduceMotion.matches });
-  for (const m of maids) label(m.fav ? `♥ ${m.name}` : m.name, m.x, m.y - 108, m.fav ? { bg: "#ffe1ee", ink: "#b81f60" } : {});
-  label("シフト掲示板", map.board.x, map.board.y - 82);
+  const far = cam.s < 0.4;  // 全体表示では名札が重なるので、♡の人だけ残す
+  for (const m of maids) if (!far || m.fav || m === near) label(m.fav ? `♥ ${m.name}` : m.name, m.x, m.y - 108, m.fav ? { bg: "#ffe1ee", ink: "#b81f60" } : {});
+  if (!far) label("シフト掲示板", map.board.x, map.board.y - 82);
   if (!near) label("ご主人様", me.x, me.y - 108, { size: 11, bg: "rgb(20 19 29 / .8)", ink: "#fff" });
   if (near && !talking && !listOpen) label(near.kind === "board" ? "▼ 調べる" : "▼ 話す", near.x, near.y - (near.kind === "board" ? 82 : 108) - 24 / cam.s, { bg: "#d42f77", ink: "#fff" });
   if (me.path.length) { const [x, y] = me.path[me.path.length - 1]; g.strokeStyle = "#f04a8e"; g.lineWidth = 3; g.beginPath(); g.ellipse(x, y, 16, 7, 0, 0, 7); g.stroke(); }
@@ -301,10 +412,22 @@ function face(m) {
   return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
 }
 
+let actKind = null;
+function updateAct() {  // 近くに相手がいるときだけ、ボタンをはっきり見せる
+  const kind = near?.kind ?? "";
+  if (kind === actKind) return;
+  actKind = kind;
+  $("act").textContent = kind === "board" ? "しらべる" : kind ? "はなす" : "";
+  $("act").classList.toggle("ready", !!kind); $("act").setAttribute("aria-label", kind === "board" ? "しらべる" : kind ? "はなす" : "近くに話せる相手がいません");
+}
 let prev = 0;
 function loop(t) {
   const dt = Math.min(0.05, (t - prev) / 1000 || 0); prev = t;
-  if (!listOpen) { step(dt); draw(t); }
+  if (!listOpen) {
+    if (cam.s !== cam.to) cam.s = Math.abs(cam.to / cam.s - 1) < 0.004 ? cam.to : cam.s * Math.pow(cam.to / cam.s, 1 - Math.exp(-dt * 12));
+    if (talking) { const k = Math.exp(-dt * 6); cam.ox *= k; cam.oy *= k; }
+    step(dt); draw(t); updateAct();
+  }
   requestAnimationFrame(loop);
 }
 
@@ -332,10 +455,12 @@ async function getJSON(u) {
     if (window.NSV) {
       if (DEMO) data = await window.NSV.load();
       const a = await window.NSV.assets();
-      map = a.map; db = a.dialogues; img.src = `data:image/jpeg;base64,${a.bg}`; await img.decode();
+      map = a.map; db = a.dialogues; casts = a.casts?.casts ?? {}; img.src = `data:image/jpeg;base64,${a.bg}`; await img.decode();
     } else {
       img.src = "bg.jpg";
-      [map, db] = await Promise.all([getJSON("map.json"), getJSON("maid_dialogues.json"), img.decode()]);
+      let prof;
+      [map, db, prof] = await Promise.all([getJSON("map.json"), getJSON("maid_dialogues.json"), getJSON("casts_profile.json"), img.decode()]);
+      casts = prof.casts;
     }
     bg = cleanBackground(img); light = CafeLight.build(map, bg);
     [me.x, me.y] = map.spawn; me.sprite = CafeSprites.make(CafeSprites.master);
@@ -343,11 +468,12 @@ async function getJSON(u) {
     setInterval(syncRoster, 1000);
     const reload = () => { if (!document.hidden) loadShifts().then(syncRoster); };
     setInterval(reload, 10 * 60000); document.addEventListener("visibilitychange", reload);
-    if (DEMO || AT) $("tag").textContent = DEMO ? "試作・見本の3人" : "試作・時刻テスト";
+    if (DEMO || AT) $("tag").classList.add("test"), $("tag").textContent = DEMO ? "試作・見本の3人" : "試作・時刻テスト";
     addEventListener("resize", resize);
-    $("help").textContent = GUIDE; $("loading").hidden = true;
+    applyTouch(); try { $("stick-hint").hidden = !!localStorage.getItem("stickUsed"); } catch {}
+    $("loading").hidden = true;
     cv.focus({ preventScroll: true });
-    if (DEBUG) window.cafe = { me, get maids() { return maids; }, map, cam, free, findPath, get near() { return near; }, get grid() { return grid; }, gw: () => gw };
+    if (DEBUG) window.cafe = { me, get maids() { return maids; }, map, cam, free, findPath, step, get stick() { return stick; }, get casts() { return casts; }, get near() { return near; }, get grid() { return grid; }, gw: () => gw };
     requestAnimationFrame(loop);
   } catch (err) { $("loading").textContent = `店内を開けませんでした（${err.message}）`; }
 })();
