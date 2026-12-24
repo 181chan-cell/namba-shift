@@ -29,9 +29,11 @@
     if (statusKey(ctx.shift, ctx.now) === "last_minute" && rnd() < 0.8) return "last_minute";
     if (Object.hasOwn(db.cast_overrides, ctx.name) && rnd() < 0.3) return "override";
     const r = rnd();
-    return r < 0.35 ? "spot" : r < 0.65 ? "status" : r < 0.85 ? "time" : "general";
+    // 何かをしている最中は、その行動のセリフを多めにする
+    const [a, b, c] = ctx.busy ? [0.65, 0.82, 0.92] : [0.35, 0.65, 0.85];
+    return r < a ? "spot" : r < b ? "status" : r < c ? "time" : "general";
   }
-  // ctx: { name, spot, shift:{start,end}(ms), now(ms), staff }, last: 直前のセリフ（テンプレート）
+  // ctx: { name, spot（今の行動）, busy, shift:{start,end}(ms), now(ms), staff }, last: 直前のセリフ（テンプレート）
   function pick(db, ctx, last, rnd = Math.random) {
     const cat = category(db, ctx, rnd);
     let lines = pool(db, cat, ctx).filter((l) => l !== last);
