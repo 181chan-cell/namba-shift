@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14131d">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="なんばシフト">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="apple-touch-icon" href="../icon-180.png">
+<link rel="icon" href="../icon-180.png" type="image/png">
+<link rel="stylesheet" href="style.css?v=5c83049283">
+<title>なんば店（試作）</title>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="なんば店の店内。矢印キーで移動、Enterで話す・調べる"></canvas>
+
+<header class="hud">
+  <strong>なんば店</strong><span id="slot"></span><span id="staff"></span><span class="tag" id="tag">試作</span>
+</header>
+<button id="open-list" type="button">シフト一覧</button>
+<section id="notice" class="notice" role="status" hidden>
+  <b id="notice-title"></b><span id="notice-next"></span><span id="notice-names"></span>
+</section>
+<p id="help" class="help"></p>
+<p id="loading" class="loading" role="status">店内を準備中…</p>
+
+<section id="talk" class="talk" role="dialog" aria-labelledby="talk-name" hidden>
+  <div class="talk-head"><b id="talk-name"></b><span id="talk-info"></span></div>
+  <p id="talk-text"></p>
+  <div class="talk-foot">
+    <small>セリフは演出です</small>
+    <button id="talk-next" type="button">もっと話す</button>
+    <button id="talk-close" type="button">とじる</button>
+  </div>
+</section>
+
+<section id="list" class="list" role="dialog" aria-label="シフト一覧" hidden>
+  <div class="list-bar"><b>シフト掲示板</b><button id="list-close" type="button">店内にもどる</button></div>
+  <iframe id="list-frame" title="シフト一覧"></iframe>
+</section>
+
+
+<div id="lock" class="lock" hidden>
+  <form autocomplete="on">
+    <img src="../icon-180.png" alt="" class="appicon lock-icon">
+    <h2>MaidShift</h2>
+    <p>パスワードを入力してください</p>
+    <input type="password" name="password" autocomplete="current-password" required aria-label="パスワード">
+    <button type="submit">ひらく</button>
+    <p class="err" role="alert"></p>
+  </form>
+</div>
+<style>
+.lock{position:fixed;inset:0;z-index:50;display:grid;place-items:center;
+background:radial-gradient(circle at 12px 12px,rgb(255 121 174/.12) 2.2px,transparent 2.6px) 0 0/24px 24px,#fff3f8}
+.lock[hidden]{display:none}
+.lock form{box-sizing:border-box;width:min(88vw,340px);background:#fff;border:2px solid #ffd2e4;border-radius:24px;padding:28px 22px;
+box-shadow:0 6px 20px rgb(240 74 142/.15);text-align:center}
+.lock .lock-icon{width:72px;height:72px;border-radius:18px;margin:0 auto 10px;display:block}
+.lock h2{font-size:19px;margin:0 0 4px;color:#d63a7c}.lock p{font-size:12px;color:#a8899b;margin:0 0 18px}
+.lock input{width:100%;box-sizing:border-box;font:inherit;font-size:17px;padding:12px 14px;border:2px solid #ffd2e4;border-radius:14px;outline:none}
+.lock input:focus{border-color:#ff79ae}
+.lock button{margin-top:14px;width:100%;font:inherit;font-size:16px;font-weight:800;color:#fff;border:none;border-radius:999px;padding:12px;
+background:linear-gradient(135deg,#ff9cc4,#f8559a);box-shadow:0 4px 12px rgb(240 74 142/.3)}
+.lock .err{color:#e03a5c;font-weight:700;font-size:13px;margin:12px 0 0;min-height:1em}
+</style>
+<script src="../boot.js?v=21b9c7a60f" data-assets="902e44de0a"></script>
+<script src="dialogue.js?v=556b27ec62"></script>
+<script src="roster.js?v=0bf49bcb26"></script>
+<script src="sprites.js?v=64998cc940"></script>
+<script src="light.js?v=a56d515bf7"></script>
+<script src="cafe.js?v=ecd676c7c2"></script>
+</body>
+</html>
