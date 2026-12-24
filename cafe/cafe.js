@@ -8,13 +8,13 @@ const CELL = 10, FOOT_W = 11, FOOT_H = 8, SPEED = 260, SCALE = 2.1;  // SCALE: �
 const MAID_RX = 31, MAID_RY = 18;  // メイドの足元の当たり判定（ご主人様の足の大きさ込みの楕円）
 const coarse = matchMedia("(pointer: coarse)");
 const GUIDE = () => document.body.classList.contains("touch")
-  ? "床やメイドのタップでも歩けます。2本指で拡大・縮小"
-  : "WASD・矢印キー・クリックで移動。Space / Enter で話す・調べる。ホイールで拡大・縮小";
+  ? "床やメイドのタップでも歩けます。2本指で拡大・縮小。お客さんは演出です"
+  : "WASD・矢印キー・クリックで移動。Space / Enter で話す・調べる。ホイールで拡大・縮小。お客さんは演出です";
 
 let map, bg, db, light, cam = { x: 0, y: 0, s: 1, to: 1, w: 0, h: 0, ox: 0, oy: 0, mode: "auto" };  // to: 目標の倍率, ox/oy: 見回し中のずれ
 let grid, gw, gh, casts = {};
 const me = { x: 0, y: 0, dir: "up", walk: 0, path: [], goal: null, sprite: null };
-let maids = [], near = null, talking = null, listOpen = false;
+let maids = [], staff = null, guests = null, holdT = 0, near = null, talking = null, listOpen = false;
 const keys = new Set();
 
 // ---------- 今いるメイド ----------
@@ -41,16 +41,22 @@ function syncRoster() {
   const key = JSON.stringify([placed.map((p) => [p.name, p.id, p.shift.start, p.shift.end, mine.has(`${STORE}|${p.name}`)]), count, data.fetchedAt, loadError, count ? 0 : CafeRoster.iso(now)]);
   if (key === rosterKey) return;
   rosterKey = key;
-  const old = new Map(maids.map((m) => [m.name, m]));
-  maids = placed.map((p) => ({
-    ...p, kind: "maid", fav: mine.has(`${STORE}|${p.name}`), last: old.get(p.name)?.last ?? null,
-    sprite: old.get(p.name)?.sprite ?? CafeSprites.make(CafeSprites.lookFor(CafeRoster.hash(p.name), casts[`${STORE}|${p.name}`])),
-  }));
-  closed = !count; near = null; me.goal = null; me.path = [];
+  staff.sync(placed, me, !maids.length);
+  maids = staff.list;
+  for (const m of maids) {
+    m.kind = "maid"; m.fav = mine.has(`${STORE}|${m.name}`); m.last ??= null;
+    m.sprite ??= CafeSprites.make(CafeSprites.lookFor(CafeRoster.hash(m.name), casts[`${STORE}|${m.name}`]));
+  }
+  closed = !count; near = null;
+  if (me.goal?.gone) { me.goal = null; me.path = []; }
   $("staff").textContent = count ? `お給仕中 ${count}人` : "閉店中";
-  buildGrid();
   if (!free(me.x, me.y)) [me.x, me.y] = nearestFree(me.x, me.y);
   renderNotice(now);
+}
+const seenOnScreen = (p) => { const x = (p.x - cam.x) * cam.s, y = (p.y - cam.y) * cam.s; return x > -80 && x < cam.w + 80 && y > -20 && y < cam.h + 120; };
+function syncGuests() {
+  const now = clock(), n = CafeRoster.onDuty(shifts, now).length;
+  guests.sync(now, CafeGuests.want(now, n, CafeRoster.hash(CafeRoster.iso(now) + new Date(now).getHours())), listOpen ? () => false : seenOnScreen);
 }
 const dayName = (ms) => {
   const d = new Date(ms), diff = Math.round((new Date(CafeRoster.iso(ms) + "T00:00") - new Date(CafeRoster.iso(clock()) + "T00:00")) / 864e5);
@@ -76,18 +82,19 @@ async function loadShifts() {
 // ---------- 当たり判定と経路 ----------
 const inRect = (x, y, [rx, ry, w, h]) => x >= rx && x <= rx + w && y >= ry && y <= ry + h;
 const pointFree = (x, y) => map.walk.some((r) => inRect(x, y, r)) && !map.solid.some((r) => inRect(x, y, r));
-const maidAt = (x, y) => { const m = maids.find((a) => ((x - a.x) / MAID_RX) ** 2 + ((y - a.y) / MAID_RY) ** 2 < 1); return m && { x: m.x, y: m.y, rx: MAID_RX, ry: MAID_RY }; };
-const free = (x, y) => !maidAt(x, y) && [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].every(([a, b]) => pointFree(x + a * FOOT_W, y + b * FOOT_H));
+const maidAt = (x, y) => { const m = maids.find((a) => a.alpha > 0.5 && ((x - a.x) / MAID_RX) ** 2 + ((y - a.y) / MAID_RY) ** 2 < 1); return m && { x: m.x, y: m.y, rx: MAID_RX, ry: MAID_RY }; };
+const still = (x, y) => [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].every(([a, b]) => pointFree(x + a * FOOT_W, y + b * FOOT_H));  // 家具だけの判定
+const free = (x, y) => !maidAt(x, y) && still(x, y);
 function buildGrid() {
   gw = Math.ceil(map.size[0] / CELL); gh = Math.ceil(map.size[1] / CELL);
   grid = new Uint8Array(gw * gh);
-  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) grid[j * gw + i] = free(i * CELL, j * CELL) ? 1 : 0;
+  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) grid[j * gw + i] = still(i * CELL, j * CELL) ? 1 : 0;
 }
 function nearestFree(x, y) {
   let best = Infinity, out = map.spawn;
   for (let k = 0; k < grid.length; k++) if (grid[k]) {
     const cx = (k % gw) * CELL, cy = ((k / gw) | 0) * CELL, d = Math.hypot(cx - x, cy - y);
-    if (d < best) { best = d; out = [cx, cy]; }
+    if (d < best && !maidAt(cx, cy)) { best = d; out = [cx, cy]; }
   }
   return out;
 }
@@ -102,7 +109,7 @@ function findPath(tx, ty) {
   const ci = Math.round(me.x / CELL), cj = Math.round(me.y / CELL);
   for (let j = cj - 2; j <= cj + 2; j++) for (let i = ci - 2; i <= ci + 2; i++) {
     const d = Math.hypot(i * CELL - me.x, j * CELL - me.y);
-    if (grid[j * gw + i] && d < best) { best = d; s = j * gw + i; }
+    if (grid[j * gw + i] && !maidAt(i * CELL, j * CELL) && d < best) { best = d; s = j * gw + i; }
   }
   if (s < 0) return [];
   const prev = new Int32Array(gw * gh).fill(-1), q = [s];
@@ -112,7 +119,7 @@ function findPath(tx, ty) {
     if (d < best) { best = d; goal = c; }
     for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
       const n = (j + b) * gw + i + a;
-      if (i + a < 0 || i + a >= gw || j + b < 0 || j + b >= gh || !grid[n] || prev[n] >= 0) continue;
+      if (i + a < 0 || i + a >= gw || j + b < 0 || j + b >= gh || !grid[n] || prev[n] >= 0 || maidAt((i + a) * CELL, (j + b) * CELL)) continue;
       if (a && b && (!grid[j * gw + i + a] || !grid[(j + b) * gw + i])) continue;
       prev[n] = c; q.push(n);
     }
@@ -130,7 +137,7 @@ function findPath(tx, ty) {
 }
 
 // ---------- 話す・調べる ----------
-const targets = () => [...maids, { kind: "board", x: map.board.x, y: map.board.y, stand: map.board.stand, reach: 85 }];
+const targets = () => [...maids.filter((m) => !m.gone && !m.jump), { kind: "board", x: map.board.x, y: map.board.y, stand: map.board.stand, reach: 85 }];
 function findNear() {
   let hit = null, best = Infinity;
   for (const t of targets()) {
@@ -141,6 +148,7 @@ function findNear() {
 }
 function interact(t) {
   if (!t) return;
+  if (t.kind === "maid" && (t.gone || t.jump)) return;
   me.path = []; me.goal = null; stopInput();
   const dx = t.x - me.x, dy = t.y - me.y;
   me.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
@@ -272,9 +280,11 @@ function tap(px, py) {
   $("help").classList.add("off");
   if (hit) {
     if (Math.hypot(hit.x - me.x, hit.y - me.y) <= hit.reach) return interact(hit);
-    me.path = findPath(...hit.stand); me.goal = hit;
-  } else { me.path = findPath(x, y); me.goal = null; }
+    goTo(hit);
+  } else { me.path = findPath(x, y); me.goal = null; me.stuck = me.tries = 0; }
 }
+// 相手のそばまで歩く。メイドは、着くまで（最長12秒）その場で待ってくれる
+function goTo(t) { me.path = t.spot === "register" || t.kind === "board" ? findPath(...t.stand) : findPath(t.x, t.y); me.goal = t; me.stuck = me.tries = 0; holdT = 12; }
 // スティックを押したままでも反応するように、押した瞬間に実行する
 $("act").addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
 $("act").addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button) return; e.preventDefault(); if (near && !talking && !listOpen) interact(near); });
@@ -316,12 +326,26 @@ function step(dt) {
   if (v) {
     dx = v.x; dy = v.y; rate = v.rate;
     CafeControls.slide(me, dx, dy, dist * rate, free, maidAt);
-  } else while (me.path.length && dist > 0) {
+  } else for (let i = 0; i < 4 && me.path.length && dist > 0; i++) {
     const [tx, ty] = me.path[0], d = Math.hypot(tx - me.x, ty - me.y);
     dx = tx - ox; dy = ty - oy;
-    if (d <= dist) { me.x = tx; me.y = ty; dist -= d; me.path.shift(); }
-    else { me.x += ((tx - me.x) / d) * dist; me.y += ((ty - me.y) / d) * dist; dist = 0; }
+    if (d < 0.5) { me.path.shift(); continue; }
+    const px = me.x, py = me.y, go = Math.min(d, dist);
+    CafeControls.slide(me, (tx - px) / d, (ty - py) / d, go, free, maidAt); dist -= go;
+    if (Math.hypot(tx - me.x, ty - me.y) < 3) me.path.shift();
+    else if (Math.hypot(me.x - px, me.y - py) < go * 0.3) {  // 歩いているメイドに道をふさがれたら、少し待って道を選び直す
+      if ((me.stuck += dt) > 0.3) {
+        me.stuck = 0; const end = me.path.at(-1);
+        me.path = ++me.tries > 4 ? [] : me.goal ? findPath(...(me.goal.spot === "register" || me.goal.kind === "board" ? me.goal.stand : [me.goal.x, me.goal.y])) : findPath(...end);
+      }
+      break;
+    } else me.stuck = 0;
   }
+  // スティックや矢印キーでメイドを押し続けたら、よけてもらう
+  if (v && Math.hypot(me.x - ox, me.y - oy) < dist * rate * 0.3) {
+    const m = maids.find((a) => !a.gone && Math.hypot((me.x + dx * 8 - a.x) / MAID_RX, (me.y + dy * 8 - a.y) / MAID_RY) < 1.15);
+    if (m && (me.push = (me.push || 0) + dt) > 0.35) { me.push = 0; staff.nudge(m, me, dx, dy); }
+  } else me.push = 0;
   if (dx || dy) me.dir = CafeControls.facing(dx, dy, me.dir);
   const moved = Math.hypot(me.x - ox, me.y - oy) > 0.05;
   me.walk = moved ? me.walk + dt * rate : 0;
@@ -346,11 +370,27 @@ function label(text, x, y, { size = 13, bg: back = "rgb(255 255 255 / .94)", ink
   g.fillStyle = ink; g.fillText(text, x, y - h / 2 + fs * 0.05);
 }
 function drawChar(a, dir, stepNo, bob) {
+  g.globalAlpha = a.alpha ?? 1;
   const w = CafeSprites.W * SCALE, h = CafeSprites.H * SCALE;
   g.fillStyle = "rgb(60 40 60 / .22)"; g.beginPath(); g.ellipse(a.x, a.y - 1, 24, 8, 0, 0, 7); g.fill();
   g.imageSmoothingEnabled = SCALE * cam.s * cam.dpr < 1;  // 1ドットが1画素より小さい全体表示のときだけ、なめらかに
   g.drawImage(a.sprite(dir, stepNo), a.x - w / 2, a.y - h + 5 + bob, w, h);
-  g.imageSmoothingEnabled = smoothBg();
+  g.imageSmoothingEnabled = smoothBg(); g.globalAlpha = 1;
+}
+// 着席しているお客さんと、机の上の小物
+function drawGuest(u, t) {
+  const s = map.seats[u.seat], w = CafeSprites.W * SCALE, h = CafeSprites.H * SCALE, c = (t / 1000 + u.phase) % 19;
+  const frame = reduceMotion.matches ? 0 : u.item === "drink" && c > 14 && c < 16.5 ? 2 : c % 4.3 < 0.14 ? 1 : 0;
+  g.globalAlpha = u.alpha; g.imageSmoothingEnabled = SCALE * cam.s * cam.dpr < 1;
+  g.drawImage(CafeSprites.guest(u.look, s.dir, frame), s.x - w / 2, s.y - 118, w, h);
+  g.imageSmoothingEnabled = smoothBg(); g.globalAlpha = 1;
+}
+function drawItem(u, t) {
+  const s = map.seats[u.seat], [x, y, w] = s.table, c = (t / 1000 + u.phase) % 19, k = 2;
+  if (u.item === "drink" && c > 14 && c < 16.5 && !reduceMotion.matches) return;  // 飲んでいる間は手元にある
+  g.globalAlpha = u.alpha; g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1;
+  g.drawImage(CafeSprites.item(u.item), s.dir === "right" ? x + 6 : x + w - 42, y + 8, 18 * k, 16 * k);
+  g.imageSmoothingEnabled = smoothBg(); g.globalAlpha = 1;
 }
 function drawBoard() {
   const { x, y } = map.board;
@@ -383,7 +423,8 @@ function draw(t) {
   const breathe = reduceMotion.matches ? 0 : Math.round(Math.sin(t / 500)) * 1;
   const items = [
     { y: me.y, f: () => drawChar(me, me.dir, me.walk ? 1 + (Math.floor(me.walk * 8) % 2) : 0, 0) },
-    ...maids.map((m, i) => ({ y: m.y, f: () => drawChar(m, talking === m || near === m ? face(m) : "down", 0, i % 2 ? breathe : -breathe) })),
+    ...maids.map((m, i) => ({ y: m.y, f: () => drawChar(m, talking === m || (near === m && !m.walk) || me.goal === m ? face(m) : m.dir, m.walk ? 1 + (Math.floor(m.walk * 9) % 2) : 0, m.walk ? 0 : i % 2 ? breathe : -breathe) })),
+    ...guests.list.flatMap((u) => { const s = map.seats[u.seat]; return [{ y: s.y + 0.6, f: () => drawGuest(u, t) }, { y: s.table[1] + s.table[3] + 0.1, f: () => drawItem(u, t) }]; }),
     { y: map.board.y, f: drawBoard },
     ...map.front.map((r) => ({ y: r[4] ?? r[1] + r[3], f: () => copyBg(r) })),
   ].sort((a, b) => a.y - b.y);
@@ -396,7 +437,7 @@ function draw(t) {
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "low";
   CafeLight.paint(g, light, map.size, CafeLight.nightness(clock()), t, { closed, still: reduceMotion.matches });
   const far = cam.s < 0.4;  // 全体表示では名札が重なるので、♡の人だけ残す
-  for (const m of maids) if (!far || m.fav || m === near) label(m.fav ? `♥ ${m.name}` : m.name, m.x, m.y - 108, m.fav ? { bg: "#ffe1ee", ink: "#b81f60" } : {});
+  for (const m of maids) if (m.alpha > 0.5 && (!far || m.fav || m === near)) label(m.fav ? `♥ ${m.name}` : m.name, m.x, m.y - 108, m.fav ? { bg: "#ffe1ee", ink: "#b81f60" } : {});
   if (!far) label("シフト掲示板", map.board.x, map.board.y - 82);
   if (!near) label("ご主人様", me.x, me.y - 108, { size: 11, bg: "rgb(20 19 29 / .8)", ink: "#fff" });
   if (near && !talking && !listOpen) label(near.kind === "board" ? "▼ 調べる" : "▼ 話す", near.x, near.y - (near.kind === "board" ? 82 : 108) - 24 / cam.s, { bg: "#d42f77", ink: "#fff" });
@@ -426,7 +467,9 @@ function loop(t) {
   if (!listOpen) {
     if (cam.s !== cam.to) cam.s = Math.abs(cam.to / cam.s - 1) < 0.004 ? cam.to : cam.s * Math.pow(cam.to / cam.s, 1 - Math.exp(-dt * 12));
     if (talking) { const k = Math.exp(-dt * 6); cam.ox *= k; cam.oy *= k; }
-    step(dt); draw(t); updateAct();
+    if ((holdT -= dt) <= 0 && me.goal?.kind === "maid") me.goal = null;
+    step(dt); staff.update(dt, me, talking || (me.goal?.kind === "maid" ? me.goal : null)); guests.update(dt);
+    draw(t); updateAct();
   }
   requestAnimationFrame(loop);
 }
@@ -464,8 +507,9 @@ async function getJSON(u) {
     }
     bg = cleanBackground(img); light = CafeLight.build(map, bg);
     [me.x, me.y] = map.spawn; me.sprite = CafeSprites.make(CafeSprites.master);
-    buildGrid(); syncRoster(); resize();
-    setInterval(syncRoster, 1000);
+    staff = CafeStaff.create(map); guests = CafeGuests.create(map.seats);
+    buildGrid(); syncRoster(); resize(); syncGuests();
+    setInterval(() => { syncRoster(); syncGuests(); }, 1000);
     const reload = () => { if (!document.hidden) loadShifts().then(syncRoster); };
     setInterval(reload, 10 * 60000); document.addEventListener("visibilitychange", reload);
     if (DEMO || AT) $("tag").classList.add("test"), $("tag").textContent = DEMO ? "試作・見本の3人" : "試作・時刻テスト";
@@ -473,7 +517,7 @@ async function getJSON(u) {
     applyTouch(); try { $("stick-hint").hidden = !!localStorage.getItem("stickUsed"); } catch {}
     $("loading").hidden = true;
     cv.focus({ preventScroll: true });
-    if (DEBUG) window.cafe = { me, get maids() { return maids; }, map, cam, free, findPath, step, get stick() { return stick; }, get casts() { return casts; }, get near() { return near; }, get grid() { return grid; }, gw: () => gw };
+    if (DEBUG) window.cafe = { me, get maids() { return maids; }, map, cam, free, findPath, step, staff, guests, goTo, get talking() { return talking; }, get stick() { return stick; }, get casts() { return casts; }, get near() { return near; }, get grid() { return grid; }, gw: () => gw };
     requestAnimationFrame(loop);
   } catch (err) { $("loading").textContent = `店内を開けませんでした（${err.message}）`; }
 })();
