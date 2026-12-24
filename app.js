@@ -16,6 +16,8 @@ const state = {
 
 // ---------- 小物 ----------
 const toMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+// 終了時刻（分）。「14:00〜00:00」のような日付またぎは 24:00 以降として扱う
+const endMin = (s) => { const b = toMin(s.end); return b <= toMin(s.start) ? b + 24 * 60 : b; };
 const pad = (n) => String(n).padStart(2, "0");
 const isoOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const todayISO = () => isoOf(new Date());
@@ -30,7 +32,7 @@ const dayLabel = (iso) => {
 };
 
 function slotOf(s) {
-  const a = toMin(s.start), b = toMin(s.end);
+  const a = toMin(s.start), b = endMin(s);
   if (b <= SPLIT) return "sun";
   if (a >= SPLIT) return "moon";
   return "both";
@@ -44,7 +46,7 @@ const SLOT_CHIP = {
 // 進行状況（今日のみ）
 function liveState(s) {
   if (state.date !== todayISO()) return null;
-  const n = nowMin(), a = toMin(s.start), b = toMin(s.end);
+  const n = nowMin(), a = toMin(s.start), b = endMin(s);
   if (n >= b) return "done";
   if (n >= a) return "live";
   if (a - n <= 60) return "soon";
@@ -87,7 +89,7 @@ function setData(data) {
 }
 
 const storeShifts = (day) => (day ? day.shifts.filter((s) => s.store === state.store) : []);
-const byTime = (x, y) => toMin(x.start) - toMin(y.start) || toMin(x.end) - toMin(y.end) || x.name.localeCompare(y.name, "ja");
+const byTime = (x, y) => toMin(x.start) - toMin(y.start) || endMin(x) - endMin(y) || x.name.localeCompare(y.name, "ja");
 
 // ---------- ヘッダー ----------
 function renderStores() {
@@ -150,7 +152,7 @@ function renderFavorites(shifts) {
 function renderSummary(shifts) {
   const ordered = [...shifts].sort((x, y) => isFav(y) - isFav(x) || byTime(x, y));
   const sun = ordered.filter((s) => toMin(s.start) < SPLIT);
-  const moon = ordered.filter((s) => toMin(s.end) > SPLIT);
+  const moon = ordered.filter((s) => endMin(s) > SPLIT);
   const list = (arr) => arr.length
     ? `<ul>${arr.map((s, i) => `<li class="${isFav(s) ? "fav" : ""}" style="--i:${i}">${face(s)}<span>${isFav(s) ? "♥" : ""}${esc(s.name)}</span></li>`).join("")}</ul>`
     : `<p class="none">お給仕予定なし</p>`;
@@ -170,7 +172,7 @@ function renderChart(shifts) {
   const others = shifts.filter((s) => !isFav(s)).sort(byTime);
 
   let lo = Math.min(10 * 60, ...shifts.map((s) => toMin(s.start)));
-  let hi = Math.max(23 * 60, ...shifts.map((s) => toMin(s.end)));
+  let hi = Math.max(23 * 60, ...shifts.map(endMin));
   lo = Math.floor(lo / 60) * 60; hi = Math.ceil(hi / 60) * 60;
   const pct = (m) => ((m - lo) / (hi - lo)) * 100;
 
@@ -180,7 +182,7 @@ function renderChart(shifts) {
     if (h % 2 === 0) ticks.push(`<span class="tick" style="left:${pct(m)}%">${h}時</span>`);
     lines.push(`<div class="hline${m === SPLIT ? " mid" : ""}" style="left:${pct(m)}%"></div>`);
     if (m < hi) {
-      const c = shifts.filter((s) => toMin(s.start) < m + 60 && toMin(s.end) > m).length;
+      const c = shifts.filter((s) => toMin(s.start) < m + 60 && endMin(s) > m).length;
       counts.push(`<span class="cell" style="left:${pct(m)}%;width:${pct(m + 60) - pct(m)}%">${c ? `<i>${c}</i>` : ""}</span>`);
     }
   }
@@ -190,7 +192,7 @@ function renderChart(shifts) {
   let order = 0;
   const row = (s) => {
     const i = order++;
-    const a = toMin(s.start), b = toMin(s.end), slot = slotOf(s), fav = isFav(s);
+    const a = toMin(s.start), b = endMin(s), slot = slotOf(s), fav = isFav(s);
     const split = slot === "both" ? `--split:${((SPLIT - a) / (b - a)) * 100}%;` : "";
     const done = liveState(s) === "done" ? " done" : "";
     return `<div class="row${fav ? " fav" : ""}${done}" style="--i:${i}">
@@ -368,6 +370,11 @@ async function init() {
     setStatus("Macのサーバーに接続できません", true);
   }
 }
+
+// 最初に開く画面の設定。店内の掲示板として開いているときは「店内に入る」を出さない
+$("start-view").value = localStorage.getItem("startView") === "list" ? "list" : "cafe";
+$("start-view").addEventListener("change", (e) => localStorage.setItem("startView", e.target.value));
+$("enter").hidden = top !== window;
 
 // 1分ごとに「いま」線と状態を更新
 setInterval(() => { if (state.date === todayISO()) renderDay(); }, 60_000);
