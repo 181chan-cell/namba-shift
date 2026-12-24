@@ -1,64 +1,159 @@
 "use strict";
-// 仮キャラ（コードで描いたドット絵）。正式な素材ができたら差し替える
+// ドット絵のパーツ合成（32×48ドット）。髪型 × 髪色 × 制服 × 飾りを、キャストごとに一度だけ描いて使い回す
 (function (root) {
-  const W = 20, H = 28;
-  function sheet(style, dir, step) {
+  const W = 32, H = 48;
+  const NAVY = "#2b3763", BLACK = "#211e2b", WHITE = "#ffffff", SHADE = "#dfe1ee", PINK = "#f7a8c0", SKIN = "#ffe0cc", GOLD = "#e2b13c", LINE = [58, 38, 56, 255];
+  const mix = (a, b, t) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, "0")).join("");
+
+  function sheet(st, dir, step) {
     const c = document.createElement("canvas"); c.width = W + 2; c.height = H + 2;
-    const g = c.getContext("2d");
-    const flip = dir === "left";
-    if (flip) { g.translate(c.width, 0); g.scale(-1, 1); }
+    const g = c.getContext("2d", { willReadFrequently: true });
+    if (dir === "left") { g.translate(c.width, 0); g.scale(-1, 1); }
     const p = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x + 1, y + 1, w, h); };
-    const side = dir === "left" || dir === "right", up = dir === "up";
-    const { hair, hair2, skin = "#ffe0cc", maid } = style;
-    const l = step === 1 ? 1 : 0, r = step === 2 ? 1 : 0;  // 足の上げ下げ
-    // 足
-    const sock = maid ? "#ffffff" : "#33415e", shoe = maid ? "#3a2b3f" : "#e9edf5";
-    if (side) { p(sock, 8 - l, 23, 2, 3); p(sock, 11 + r, 23, 2, 3); p(shoe, 8 - l, 26, 3, 2); p(shoe, 11 + r, 26, 3, 2); }
-    else { p(sock, 7, 23, 2, 3 - l); p(sock, 11, 23, 2, 3 - r); p(shoe, 6, 26 - l, 3, 2); p(shoe, 11, 26 - r, 3, 2); }
-    if (maid) {
-      if (style.cut === "twin") { p(hair, 2, 9, 3, 8); p(hair, 15, 9, 3, 8); p(hair2, 2, 15, 2, 3); p(hair2, 16, 15, 2, 3); }
-      if (style.cut === "long") { p(hair, 3, 9, 14, 9); p(hair2, 3, 17, 14, 1); }
-      p("#3b3153", 6, 14, 8, 5); p("#3b3153", 5, 18, 10, 3); p("#3b3153", 4, 20, 12, 3); p("#fff", 4, 23, 12, 1);
-      if (!up) { p("#fff", side ? 9 : 7, 16, 6, 6); p("#f3dfe9", side ? 9 : 7, 21, 6, 1); p("#ff5f97", 9, 14, 2, 2); }
-      else { p("#fff", 7, 17, 6, 2); p("#fff", 9, 19, 2, 3); }
-      p("#fff", 4, 14, 2, 2); p("#fff", 14, 14, 2, 2); p(skin, 4, 16, 2, 3); p(skin, 14, 16, 2, 3);
-    } else {
-      p("#2f3c57", 5, 14, 10, 8); if (!up) p("#f4f6fb", side ? 11 : 8, 14, side ? 3 : 4, 7);
-      p("#26314a", 4, 15, 2, 5); p("#26314a", 14, 15, 2, 5); p(skin, 4, 20, 2, 1); p(skin, 14, 20, 2, 1);
-      p("#33415e", 6, 21, 8, 3);
-    }
-    // 頭
-    p(hair, 4, 4, 12, 8); p(hair, 5, 2, 10, 2); p(hair, 6, 1, 8, 1); p(hair, 5, 12, 10, 1);
-    if (!up) {
-      if (side) { p(skin, 8, 6, 8, 7); p(hair, 8, 5, 7, 2); p("#3a2430", 13, 8, 1, 3); p("#ffb3bd", 11, 11, 2, 1); }
-      else { p(skin, 5, 6, 10, 7); p(hair, 5, 5, 10, 2); p(hair, 5, 7, 2, 1); p(hair, 10, 7, 2, 1); p("#3a2430", 7, 8, 1, 3); p("#3a2430", 12, 8, 1, 3); p("#ffb3bd", 6, 11, 1, 1); p("#ffb3bd", 13, 11, 1, 1); p("#d9707f", 9, 11, 2, 1); }
-    }
-    if (maid && up && style.cut === "long") { p(hair, 3, 9, 14, 9); p(hair2, 3, 17, 14, 1); }
-    if (maid && style.cut === "bob") { p(hair, 3, 7, 2, 6); p(hair, 15, 7, 2, 6); }
-    p(hair2, 6, 3, 5, 1);
-    if (maid) { p("#fff", 5, 1, 10, 2); p("#fff", 5, 0, 2, 1); p("#fff", 9, 0, 2, 1); p("#fff", 13, 0, 2, 1); p("#ffd2e4", 5, 2, 10, 1); }
-    // 1ドットのふちどり
-    const src = g.getImageData(0, 0, c.width, c.height), out = g.createImageData(c.width, c.height), w = c.width;
-    out.data.set(src.data);
-    for (let y = 0; y < c.height; y++) for (let x = 0; x < w; x++) {
-      if (src.data[(y * w + x) * 4 + 3]) continue;
-      const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => x + a >= 0 && x + a < w && y + b >= 0 && y + b < c.height && src.data[((y + b) * w + x + a) * 4 + 3]);
-      if (near) out.data.set([58, 38, 56, 255], (y * w + x) * 4);
-    }
-    g.putImageData(out, 0, 0);
+    const v = { p, st, step, side: dir === "left" || dir === "right", up: dir === "up" };
+    v.both = (col, x, y, w, h) => { p(col, x, y, w, h); p(col, W - x - w, y, w, h); };  // 左右対称
+    v.hair = st.hair.color; v.hi = mix(v.hair, "#ffffff", 0.24); v.lo = mix(v.hair, "#000000", 0.28); v.tip = st.hair.inner || v.lo;
+    if (!v.up) backHair(v);
+    legs(v);
+    st.maid ? uniform(v) : suit(v);
+    head(v);
+    if (v.up) backHair(v);
+    if (st.maid) { headdress(v); for (const a of st.accessories) accessory(v, a); }
+    outline(g, c);
     return c;
   }
+
+  function legs({ p, st, side, step }) {
+    const l = step === 1 ? 2 : 0, r = step === 2 ? 2 : 0, sock = st.maid ? WHITE : "#33415e", shoe = st.maid ? "#2a2230" : "#e9edf5";
+    if (side) { p(sock, 13 - l, 37, 3, 7); p(sock, 16 + r, 37, 3, 7); p(shoe, 13 - l, 44, 4, 2); p(shoe, 16 + r, 44, 4, 2); }
+    else { p(sock, 12, 37, 3, 7 - l); p(sock, 17, 37, 3, 7 - r); p(shoe, 11, 44 - l, 4, 2); p(shoe, 17, 44 - r, 4, 2); }
+  }
+
+  // 制服5段階。小さくても、エプロンの広さ・胸のリボン・ベスト・色で見分けられるようにする
+  function uniform(v) {
+    const { p, both, st, side, up } = v, u = st.uniform, vest = u === "dream" || u === "legend", D = u === "legend" ? BLACK : NAVY;
+    p(D, 11, 23, 10, 8); p(D, 10, 30, 12, 2); p(D, 9, 32, 14, 2); p(D, 7, 34, 18, 4);
+    // そで
+    const puff = u === "dream" ? 5 : vest ? 4 : 3, sleeve = u === "happiness" || u === "master" ? mix(NAVY, WHITE, 0.32) : WHITE;
+    if (side) { p(sleeve, 14, 23, puff + 1, 4); p(D, 14, 27, puff + 1, 1); p(SKIN, 15, 28, 3, 4); }
+    else { both(sleeve, 11 - puff, 23, puff, 4); both(D, 11 - puff, 27, puff, 1); both(SKIN, 8, 28, 2, 4); both(WHITE, 10, 22, 2, 2); }
+    if (up) {
+      p(WHITE, 11, 23, 10, 2); p(D, 12, 23, 8, 1);  // えり
+      both(WHITE, 10, 30, 3, 3); p(WHITE, 14, 29, 4, 3); p(WHITE, 14, 32, 2, 5); p(WHITE, 17, 32, 2, 5); p(SHADE, 15, 30, 2, 1);
+      if (vest) { p(D, 11, 25, 10, 5); both(mix(D, WHITE, 0.2), 12, 26, 3, 3); }
+    } else {
+      const o = side ? 2 : 0;  // 横向きは前掛けを進行方向へ寄せる
+      if (u === "trainee") { p(WHITE, 11 + o, 24, 10 - o, 7); p(PINK, 11, 30, 10, 1); p(WHITE, 9, 31, 14, 3); p(WHITE, 7 + o, 34, 18 - o, 3); p(SHADE, 7 + o, 36, 18 - o, 1); }
+      else if (!vest) { p(WHITE, 11 + o, 24, 10 - o, 5); p(D, 11, 29, 10, 1); p(WHITE, 10 + o, 30, 12 - o, 4); p(SHADE, 10 + o, 34, 12 - o, 1); }
+      else {
+        p(WHITE, 11, 23, 10, 3);
+        const b = u === "legend" ? GOLD : PINK; if (side) { p(b, 18, 27, 1, 1); p(b, 18, 29, 1, 1); } else { both(b, 13, 27, 1, 1); both(b, 13, 29, 1, 1); }
+        p(WHITE, 10 + o, 31, 12 - o, 2); p(WHITE, 8 + o, 33, 16 - o, 3); p(SHADE, 8 + o, 35, 16 - o, 1);
+        if (u === "dream") p("#b9a6e8", 7, 37, 18, 1); else p(WHITE, 7, 36, 18, 1);
+      }
+      if (!side) both(WHITE, 11, 22, 4, 2);
+      // 胸のリボン
+      const x = side ? 18 : 16, bow = (w, h, a, k) => { p(a, x - w, 23, w * 2, h); p(k, x - 1, 23, 2, 2); };
+      if (u === "master") { bow(5, 4, "#f58fb0", WHITE); p("#f58fb0", x - 4, 27, 3, 2); p("#f58fb0", x + 1, 27, 3, 2); }
+      else if (u === "legend") bow(3, 2, WHITE, st.accent);
+      else bow(u === "dream" ? 4 : 2, u === "dream" ? 3 : 2, PINK, "#e77f9f");
+      for (const b of st.badges) p({ qscs_egg: "#ec3f9a", party_maker: "#8a5be0", management_master: GOLD }[b] || GOLD, side ? 15 : 12, 25, 2, 2);
+    }
+    p(up ? WHITE : D, 7, 37, 18, up ? 1 : u === "dream" || u === "legend" ? 0 : 1);
+  }
+  function suit({ p, both, side, up }) {
+    p("#2f3c57", 10, 23, 12, 12); p("#33415e", 11, 34, 10, 4);
+    if (side) { p("#f4f6fb", 18, 23, 4, 10); p("#26314a", 13, 24, 4, 8); p(SKIN, 13, 32, 4, 2); }
+    else { both("#26314a", 7, 24, 3, 8); both(SKIN, 7, 32, 3, 2); if (!up) { p("#f4f6fb", 13, 23, 6, 11); p("#8d4a63", 15, 24, 2, 5); } }
+  }
+
+  // 後ろ髪・結んだ髪（正面では体の後ろ、後ろ姿では体の手前）
+  function backHair(v) {
+    const { p, both, st, side, up, hair, lo, tip } = v, s = st.hair.style, wavy = st.hair.wavy;
+    const lock = (x, y, w, h) => {  // 片側の毛束。wavy なら外へふくらませる
+      const put = side ? p : both;
+      put(hair, x, y, w, h); put(tip, x, y + h - 2, w, 2);
+      if (wavy) for (let i = 2; i < h - 1; i += 4) put(hair, x - 1, y + i, 1, 2);
+    };
+    const back = (y2, inset = 0) => side ? (p(hair, 7, 12, 8 - inset, y2 - 12), p(tip, 7, y2 - 2, 8 - inset, 2)) : (p(hair, 7 + inset, 12, 18 - inset * 2, y2 - 12), p(tip, 7 + inset, y2 - 2, 18 - inset * 2, 2), wavy && both(hair, 6, 20, 1, 4));
+    if (s === "long" || s === "half_twin") back(33);
+    if (s === "semi_long") back(28);
+    if (s === "bob") back(23);
+    if (s === "short") back(21, 1);
+    if (s === "twin") side ? lock(5, 10, 5, 19) : lock(3, 11, 5, 19);
+    if (s === "half_twin") side ? lock(5, 10, 4, 12) : lock(4, 10, 4, 12);
+    if (s === "low_twin") side ? lock(7, 18, 5, 9) : lock(5, 18, 5, 9);
+    if (s === "braid") for (let i = 0; i < 4; i++) { const f = side ? p : both; f(i % 2 ? lo : hair, side ? 8 : 6 + (i % 2 ? 1 : 0), 19 + i * 3, 3, 3); }
+    if (s === "ponytail") side ? lock(4, 8, 5, 18) : up ? (p(hair, 13, 8, 6, 20), p(tip, 14, 26, 4, 3)) : p(hair, 13, 1, 6, 4);
+    if (s === "side_pony") { const x = side ? 6 : up ? 4 : 23; p(hair, x, 16, 5, 14); p(tip, x, 28, 5, 2); if (wavy) { p(hair, x - 1, 19, 1, 3); p(hair, x + 5, 23, 1, 3); } }
+    if (s === "bun") side ? (p(hair, 5, 14, 5, 6), p(lo, 6, 16, 3, 1)) : (both(hair, 6, 16, 3, 5), up && (p(hair, 12, 13, 8, 7), p(lo, 13, 16, 6, 1)));
+    if (s === "double_bun") side ? p(hair, 8, 2, 6, 6) : both(hair, 5, 3, 6, 6);
+  }
+
+  function head({ p, both, st, side, up, hair, hi, lo }) {
+    p(hair, 10, 4, 12, 2); p(hair, 8, 6, 16, 14); p(hair, 9, 5, 14, 1); p(hair, 9, 20, 14, 2);
+    p(hi, 11, 7, 7, 1);
+    if (up) { p(lo, 15, 8, 1, 5); return; }
+    if (side) {
+      p(SKIN, 14, 11, 10, 11); p(SKIN, 13, 15, 1, 4);
+      p(hair, 13, 10, 11, 3); p(hair, 14, 13, 3, 2); p(hair, 21, 13, 2, 1); p(hair, 11, 13, 2, 8);
+      p("#3a2430", 20, 15, 2, 4); p(WHITE, 21, 15, 1, 1); p("#f8a9b2", 17, 19, 3, 1); p("#c9606f", 22, 20, 1, 1);
+    } else {
+      p(SKIN, 10, 11, 12, 11); p(hair, 10, 21, 1, 1); p(hair, 21, 21, 1, 1);
+      p(hair, 10, 10, 12, 3); p(hair, 10, 13, 2, 2); p(hair, 14, 13, 2, 1); p(hair, 18, 13, 1, 1); p(hair, 20, 13, 2, 2);
+      both("#3a2430", 11, 15, 2, 4); p(WHITE, 11, 15, 1, 1); p(WHITE, 19, 15, 1, 1);
+      both("#f8a9b2", 10, 19, 2, 1); p("#c9606f", 15, 20, 2, 1);
+      if (st.hair.inner) both(st.hair.inner, 9, 17, 1, 4);
+    }
+  }
+
+  function headdress({ p, st }) {
+    const base = st.headdress === "navy" ? NAVY : st.headdress === "black" ? BLACK : WHITE;
+    p(WHITE, 9, 3, 14, 1); p(WHITE, 10, 2, 12, 1); for (let x = 11; x < 22; x += 3) p("#c9d0e6", x, 3, 1, 1);
+    p(base, 9, 4, 14, 2); p(base === WHITE ? "#c9d0e6" : SHADE, 9, 6, 14, 1);
+  }
+
+  function accessory(v, a) {
+    const { p, side, up } = v, k = a.color, k2 = a.color2 || mix(k, "#000000", 0.25);
+    // 正面から見た左右。後ろ姿では入れ替わり、横向きでは手前の1つだけ描く
+    const xs = side ? [11] : a.side === "both" || !a.side ? [8, 24] : [(a.side === "right") !== up ? 24 : 8];
+    if (a.type === "glasses") { if (up) return; if (side) { p(k, 19, 14, 4, 1); p(k, 19, 19, 4, 1); p(k, 19, 14, 1, 6); } else for (const x of [10, 18]) { p(k, x, 14, 4, 1); p(k, x, 19, 4, 1); p(k, x, 14, 1, 6); p(k, x + 3, 14, 1, 6); } return; }
+    for (const x of xs) {
+      const out = x < 16 ? -1 : 1;
+      if (a.type === "ribbon") { p(k, x - 3, 6, 6, 4); p(k2, x - 1, 7, 2, 2); p(k, x - 2, 10, 2, 2); p(k, x + 1, 10, 2, 1); }
+      if (a.type === "button") { p(k, x - 2, 9, 4, 4); p(k2, x - 1, 10, 1, 1); p(k2, x, 11, 1, 1); }
+      if (a.type === "braid_ribbon") { p(k, x + out * (side ? 0 : 1) - 2, 20, 4, 2); p(k, x + out * (side ? 0 : 1) - 2, 29, 4, 2); }
+      if (a.type === "strawberry") { p(k, x - 3, 5, 5, 4); p(k, x - 2, 9, 3, 1); p("#ffe14d", x + 1, 8, 3, 3); p("#6fbf5a", x - 2, 4, 3, 1); }
+      if (a.type === "rose") { p(k, x - 3, 5, 5, 5); p(k2, x - 2, 7, 3, 1); p(k2, x - 1, 6, 1, 3); }
+      if (a.type === "hairpin") p(k, x - (out < 0 ? 0 : 4), 11, 4, 1);
+      if (a.type === "bat_wings") { p(k, x + (out < 0 ? -5 : 1), 4, 5, 3); p(k, x + (out < 0 ? -5 : 4), 2, 2, 2); p(k, x + (out < 0 ? -2 : 1), 7, 2, 1); }
+      if (a.type === "bear_ears" || a.type === "cat_ears") { const e = side ? 11 : x < 16 ? 7 : 20; if (a.type === "bear_ears") { p(k, e, 0, 5, 5); p(mix(k, WHITE, 0.3), e + 1, 1, 2, 2); } else { p(k, e, 2, 5, 3); p(k, e + 1, 0, 3, 2); p(PINK, e + 2, 2, 1, 2); } }
+    }
+  }
+
+  function outline(g, c) {
+    const w = c.width, h = c.height, src = g.getImageData(0, 0, w, h), out = g.createImageData(w, h);
+    out.data.set(src.data);
+    const on = (x, y) => x >= 0 && x < w && y >= 0 && y < h && src.data[(y * w + x) * 4 + 3];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!on(x, y) && (on(x + 1, y) || on(x - 1, y) || on(x, y + 1) || on(x, y - 1))) out.data.set(LINE, (y * w + x) * 4);
+    g.putImageData(out, 0, 0);
+  }
+
   function make(style) {
     const cache = {};
     return (dir, step) => (cache[dir + step] ??= sheet(style, dir, step));
   }
-  root.CafeSprites = {
-    make, W: W + 2, H: H + 2,
-    master: { hair: "#5b3a2e", hair2: "#7d5544" },
-    // 名前から決まる見た目（本人に似せたものではない）
-    lookFor(h) {
-      const [hair, hair2] = [["#c76a94", "#e596b7"], ["#3b3552", "#5d5580"], ["#8f5636", "#b97a52"], ["#e0b45c", "#f3d58f"], ["#7a6bc4", "#a295e2"], ["#4b2f2a", "#73493f"]][h % 6];
-      return { maid: true, hair, hair2, cut: ["twin", "bob", "long"][Math.floor(h / 6) % 3] };
-    },
-  };
+  // 登録した見た目。書いていない項目は、名前から決まる自動の見た目で補う
+  const STYLES = ["twin", "bob", "long", "half_twin", "low_twin", "semi_long", "ponytail"], COLORS = ["#3a2a2a", "#2b2529", "#5b3a2e", "#8f5f42", "#b08a62", "#4b3a44"], RIBBONS = ["#f7a8c8", "#b9a6e8", "#9cc9ee", "#f4c56a", "#e2727f"];
+  function lookFor(h, prof = {}) {
+    const n = (k) => Math.floor(h / k);
+    const color = /^#[0-9a-f]{6}$/i, hair = prof.hair || {};
+    return {
+      maid: true, uniform: ["trainee", "happiness", "master", "dream", "legend"].includes(prof.uniform) ? prof.uniform : "happiness",
+      badges: prof.badges || [], accent: color.test(prof.accent) ? prof.accent : "#5dcaa5", headdress: prof.headdress || (n(3) % 2 ? "navy" : "white"),
+      hair: { style: hair.style || STYLES[h % 7], color: color.test(hair.color) ? hair.color : COLORS[n(7) % 6], inner: color.test(hair.inner) ? hair.inner : null, wavy: hair.wavy ?? n(11) % 2 === 1 },
+      accessories: (prof.accessories || [{ type: "ribbon", color: RIBBONS[n(42) % 5], side: "both" }]).filter((a) => color.test(a.color)),
+    };
+  }
+  root.CafeSprites = { make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
 })(globalThis);
