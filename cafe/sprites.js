@@ -180,7 +180,8 @@
     { hair: { style: "bob", color: "#4a3f3c" }, top: "#a9a184", inner: "#dedac9", low: "#7d7568", skirt: true },
   ];
   // 壁ぎわの席は正面向き。足は机に隠れるので、立ち姿を使う
-  function guestFront(look, frame) {
+  function guestFront(look, frame, turn) {
+    if (turn) return guestWalk[look](turn, 0);
     const c = document.createElement("canvas"); c.width = W + 2; c.height = H + 2; const g = c.getContext("2d", { willReadFrequently: true });
     g.drawImage(guestWalk[look]("down", 0), 0, 0);
     const p = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x + 1, y + 1, w, h); };
@@ -188,26 +189,27 @@
     if (frame === 2) { p("#4c464a", 17, 20, 6, 7); p("#e6eef0", 18, 21, 4, 5); p("#c79a6b", 18, 23, 4, 3); }
     return c;
   }
-  function guestSheet(look, dir, frame) {
-    if (dir === "down") return guestFront(look, frame);
+  // turn: ステージのほうへ振り向く向き。横向きの席では、顔だけ反対を向く
+  function guestSheet(look, dir, frame, turn) {
+    if (dir === "down") return guestFront(look, frame, turn);
+    const flip = (f) => { if (!turn || turn === dir) return f(); g.save(); g.translate(c.width - 1, 0); g.scale(-1, 1); f(); g.restore(); };
     const st = GUESTS[look], c = document.createElement("canvas"); c.width = W + 2; c.height = H + 2;
     const g = c.getContext("2d", { willReadFrequently: true });
     if (dir === "left") { g.translate(c.width, 0); g.scale(-1, 1); }
     const p = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x + 1, y + 1, w, h); };
     const skin = "#f2d5c3", v = { p, both: p, cut: (x, y, w, h) => g.clearRect(x + 1, y + 1, w, h), st, side: true, up: false, hair: st.hair.color, hi: mix(st.hair.color, "#ffffff", 0.14), lo: mix(st.hair.color, "#000000", 0.2) };
-    v.tip = v.lo; backHair(v);
+    v.tip = v.lo; flip(() => backHair(v));
     p(st.skirt ? skin : st.low, 22, 36, 3, 6); p("#4c464a", 22, 42, 5, 2);  // ひざ下と靴
     p(st.top, 11, 23, 10, 11); p(st.inner, 18, 23, 3, 6);
     p(st.low, 11, 33, 14, 4); if (st.skirt) p(mix(st.low, "#ffffff", 0.2), 11, 36, 13, 1);
-    head(v);
-    if (frame === 1) { p(SKIN, 20, 15, 2, 4); p("#3a2430", 20, 17, 2, 1); }
+    flip(() => { head(v); if (frame === 1) { p(SKIN, 20, 15, 2, 4); p("#3a2430", 20, 17, 2, 1); } });
     if (frame === 2) { p(mix(st.top, "#000000", 0.12), 15, 25, 7, 3); p(skin, 22, 22, 2, 4); p("#e6eef0", 23, 18, 4, 5); p("#c79a6b", 23, 20, 4, 3); }
     else { p(mix(st.top, "#000000", 0.12), 14, 25, 3, 6); p(skin, 16, 30, 5, 2); }
     outline(g, c);
     return c;
   }
   const guestCache = {};
-  const guest = (look, dir, frame) => (guestCache[look + dir + frame] ??= guestSheet(look, dir, frame));
+  const guest = (look, dir, frame, turn = "") => (guestCache[look + dir + frame + turn] ??= guestSheet(look, dir, frame, turn));
   const guestWalk = GUESTS.map((st) => make(st));
   // 机の上の小物（16×14ドット）
   const itemCache = {};
@@ -247,12 +249,24 @@
     p("#fff4e6", 2, 0, 2, 2); p("#fff4e6", 1, 2, 4, 1); p("#d8332e", 1, 3, 4, 1); p("#d8332e", 0, 4, 6, 8); p("#f4776f", 1, 4, 1, 7); p("#fff4e6", 2, 6, 3, 3); p("#d8332e", 3, 7, 1, 1);
     outline(g, c); return c;
   }
+  // タンバリン
+  let tambCache = null;
+  function tambourine() {
+    if (tambCache) return tambCache;
+    const c = tambCache = document.createElement("canvas"); c.width = 15; c.height = 15; const g = c.getContext("2d", { willReadFrequently: true });
+    const p = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x + 1, y + 1, w, h); };
+    p("#e8437f", 4, 0, 5, 13); p("#e8437f", 2, 1, 9, 11); p("#e8437f", 1, 2, 11, 9); p("#e8437f", 0, 4, 13, 5);
+    p("#fff1d8", 4, 2, 5, 9); p("#fff1d8", 3, 3, 7, 7); p("#fff1d8", 2, 4, 9, 5); p("#ffc94a", 5, 5, 3, 3);
+    for (const [x, y] of [[5, 0], [5, 11], [0, 5], [11, 5]]) { p("#ffd86b", x, y, 2, 2); p("#fff", x, y, 1, 1); }
+    outline(g, c); return c;
+  }
   // エモートの小さな吹き出し（ドット絵）
   const ICONS = {
     heart: ["#e8437f", ".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."],
     chat: ["#6d5a6a", ".......", "######.", ".......", "####...", ".......", "#####.."],
     tomato: ["#e0483e", "..#.#..", "...#...", ".#####.", "#######", "#######", ".#####."],
     pencil: ["#8a5fc4", ".....##", "....###", "...###.", "..###..", ".###...", ".##...."],
+    note: ["#e8437f", "..#####", "..#...#", "..#...#", "..#...#", ".##..##", "###.###", ".#...#."],
     coin: ["#d99a1f", "..###..", ".#...#.", "#..#..#", "#..#..#", "#..#..#", ".#...#.", "..###.."],
     sparkle: ["#f0a81c", "..#....", "..#..#.", "#####..", "..#....", "..#.#..", "...###.", "....#.."],
   };
@@ -266,5 +280,5 @@
     rows.forEach((r, y) => [...r].forEach((v, x) => { if (v === "#") g.fillRect(x + 4, y + 3, 1, 1); }));
     return (emoteCache[kind] = c);
   }
-  root.CafeSprites = { tray, ketchup, emote, guest, guestWalk, item, make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
+  root.CafeSprites = { tray, ketchup, tambourine, emote, guest, guestWalk, item, make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
 })(globalThis);
