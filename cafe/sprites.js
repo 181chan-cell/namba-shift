@@ -15,7 +15,7 @@
     v.hair = st.hair.color; v.hi = mix(v.hair, "#ffffff", 0.24); v.lo = mix(v.hair, "#000000", 0.28); v.tip = st.hair.inner || v.lo;
     if (!v.up) backHair(v);
     legs(v);
-    st.maid ? uniform(v) : suit(v);
+    st.maid ? uniform(v) : st.top ? casual(v) : suit(v);
     head(v);
     if (v.up) backHair(v);
     if (st.maid) { headdress(v); for (const a of st.accessories) accessory(v, a); }
@@ -24,7 +24,7 @@
   }
 
   function legs({ p, st, side, step }) {
-    const l = step === 1 ? 2 : 0, r = step === 2 ? 2 : 0, sock = st.maid ? WHITE : "#33415e", shoe = st.maid ? "#2a2230" : "#e9edf5";
+    const l = step === 1 ? 2 : 0, r = step === 2 ? 2 : 0, sock = st.maid ? WHITE : st.skirt ? "#f2d5c3" : st.low || "#33415e", shoe = st.maid ? "#2a2230" : st.top ? "#4c464a" : "#e9edf5";
     if (side) { p(sock, 13 - l, 37, 3, 7); p(sock, 16 + r, 37, 3, 7); p(shoe, 13 - l, 44, 4, 2); p(shoe, 16 + r, 44, 4, 2); }
     else { p(sock, 12, 37, 3, 7 - l); p(sock, 17, 37, 3, 7 - r); p(shoe, 11, 44 - l, 4, 2); p(shoe, 17, 44 - r, 4, 2); }
   }
@@ -65,6 +65,14 @@
     p("#2f3c57", 10, 23, 12, 12); p("#33415e", 11, 34, 10, 4);
     if (side) { p("#f4f6fb", 18, 23, 4, 10); p("#26314a", 13, 24, 4, 8); p(SKIN, 13, 32, 4, 2); }
     else { both("#26314a", 7, 24, 3, 8); both(SKIN, 7, 32, 3, 2); if (!up) { p("#f4f6fb", 13, 23, 6, 11); p("#8d4a63", 15, 24, 2, 5); } }
+  }
+
+  // 歩いているお客さんの服
+  function casual({ p, both, st, side, up }) {
+    const arm = mix(st.top, "#000000", 0.12), skin = "#f2d5c3";
+    p(st.top, 10, 23, 12, 12); st.skirt ? (p(st.low, 10, 34, 12, 2), p(st.low, 9, 36, 14, 3)) : p(st.low, 11, 34, 10, 4);
+    if (side) { p(st.inner, 19, 23, 3, 8); p(arm, 13, 24, 4, 8); p(skin, 13, 32, 4, 2); }
+    else { both(arm, 7, 24, 3, 8); both(skin, 7, 32, 3, 2); if (!up) p(st.inner, 14, 23, 4, 8); }
   }
 
   // 後ろ髪・結んだ髪（正面では体の後ろ、後ろ姿では体の手前）
@@ -184,6 +192,7 @@
   }
   const guestCache = {};
   const guest = (look, dir, frame) => (guestCache[look + dir + frame] ??= guestSheet(look, dir, frame));
+  const guestWalk = GUESTS.map((st) => make(st));
   // 机の上の小物（16×14ドット）
   const itemCache = {};
   function item(kind) {
@@ -222,5 +231,5 @@
     rows.forEach((r, y) => [...r].forEach((v, x) => { if (v === "#") g.fillRect(x + 4, y + 3, 1, 1); }));
     return (emoteCache[kind] = c);
   }
-  root.CafeSprites = { tray, emote, guest, item, make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
+  root.CafeSprites = { tray, emote, guest, guestWalk, item, make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
 })(globalThis);
