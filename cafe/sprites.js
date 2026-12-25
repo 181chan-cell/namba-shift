@@ -211,12 +211,19 @@
   const guestWalk = GUESTS.map((st) => make(st));
   // 机の上の小物（16×14ドット）
   const itemCache = {};
+  const ARTS = {
+    heart: [".##.##.", "#######", ".#####.", "..###..", "...#..."],
+    star: ["...#...", "#######", ".#####.", ".##.##.", "##...##"],
+    cat: ["#.....#", "#######", "#.###.#", "#######", ".##.##."],
+  };
   function item(kind) {
     if (itemCache[kind]) return itemCache[kind];
     const c = document.createElement("canvas"); c.width = 18; c.height = 16; const g = c.getContext("2d", { willReadFrequently: true });
     const p = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x + 1, y + 1, w, h); };
     if (kind === "drink") { p("#dff0f2", 5, 2, 6, 11); p("#7fc7a0", 5, 5, 6, 7); p("#fff", 6, 3, 4, 2); p("#e2727f", 9, 0, 1, 5); p("#a8e0c0", 6, 6, 1, 4); }
-    if (kind === "omurice") { p("#f6f3ee", 0, 9, 16, 3); p("#d9d4cc", 2, 12, 12, 1); p("#f6c945", 2, 4, 12, 6); p("#f6c945", 4, 3, 8, 1); p("#ffe08a", 4, 4, 5, 1); p("#d8433f", 5, 6, 2, 2); p("#d8433f", 9, 6, 2, 2); p("#d8433f", 6, 8, 4, 1); p("#d8433f", 7, 7, 2, 1); }
+    const [food, art] = kind.split("_");  // omurice_heart のように、描いた絵をつけられる
+    if (food === "omurice") { p("#f6f3ee", 0, 9, 16, 3); p("#d9d4cc", 2, 12, 12, 1); p("#f6c945", 2, 4, 12, 6); p("#f6c945", 4, 3, 8, 1); p("#ffe08a", 4, 4, 5, 1); }
+    if (art) ARTS[art].forEach((r, y) => [...r].forEach((v, x) => { if (v === "#") p("#d8433f", x + 4, y + 4, 1, 1); }));
     if (kind === "parfait") { p("#e8f1f4", 4, 4, 8, 6); p("#f3a9bd", 5, 6, 6, 2); p("#fff", 5, 2, 6, 3); p("#d8433f", 7, 0, 2, 2); p("#b78a5a", 10, 0, 1, 4); p("#dbe6ea", 7, 10, 2, 2); p("#dbe6ea", 5, 12, 6, 1); }
     if (kind === "empty") { p("#f6f3ee", 0, 7, 10, 2); p("#b9b2ab", 1, 9, 8, 1); p("#f6f3ee", 0, 10, 10, 2); p("#b9b2ab", 1, 12, 8, 1); p("#d8433f", 2, 7, 3, 1); p("#f6c945", 6, 7, 2, 1); p("#cfe6ec", 11, 4, 4, 9); p("#8fc3d1", 11, 11, 4, 2); p("#ffffff", 12, 5, 1, 4); p("#e2727f", 14, 1, 1, 5); }
     outline(g, c);
@@ -231,10 +238,21 @@
     outline(g, c);
     return c;
   }
+  // ケチャップのボトル（口が上）
+  let ketchupCache = null;
+  function ketchup() {
+    if (ketchupCache) return ketchupCache;
+    const c = ketchupCache = document.createElement("canvas"); c.width = 8; c.height = 14; const g = c.getContext("2d", { willReadFrequently: true });
+    const p = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x + 1, y + 1, w, h); };
+    p("#fff4e6", 2, 0, 2, 2); p("#fff4e6", 1, 2, 4, 1); p("#d8332e", 1, 3, 4, 1); p("#d8332e", 0, 4, 6, 8); p("#f4776f", 1, 4, 1, 7); p("#fff4e6", 2, 6, 3, 3); p("#d8332e", 3, 7, 1, 1);
+    outline(g, c); return c;
+  }
   // エモートの小さな吹き出し（ドット絵）
   const ICONS = {
     heart: ["#e8437f", ".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."],
     chat: ["#6d5a6a", ".......", "######.", ".......", "####...", ".......", "#####.."],
+    tomato: ["#e0483e", "..#.#..", "...#...", ".#####.", "#######", "#######", ".#####."],
+    pencil: ["#8a5fc4", ".....##", "....###", "...###.", "..###..", ".###...", ".##...."],
     coin: ["#d99a1f", "..###..", ".#...#.", "#..#..#", "#..#..#", "#..#..#", ".#...#.", "..###.."],
     sparkle: ["#f0a81c", "..#....", "..#..#.", "#####..", "..#....", "..#.#..", "...###.", "....#.."],
   };
@@ -248,5 +266,5 @@
     rows.forEach((r, y) => [...r].forEach((v, x) => { if (v === "#") g.fillRect(x + 4, y + 3, 1, 1); }));
     return (emoteCache[kind] = c);
   }
-  root.CafeSprites = { tray, emote, guest, guestWalk, item, make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
+  root.CafeSprites = { tray, ketchup, emote, guest, guestWalk, item, make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
 })(globalThis);
