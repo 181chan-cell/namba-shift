@@ -125,8 +125,9 @@
       return (memo[k] ||= FOOT.every(([a, b]) => pt(x + a * FX, y + b * FY)) ? 1 : 2) === 1;
     };
     for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) grid[j * gw + i] = clear(i * CELL, j * CELL) ? 1 : 0;
-    const list = [];
+    const list = [], visitors = [];  // visitors: 歩いて来店・退店しているお客さん
     const span = (a, b) => a + rnd() * (b - a);
+    const DOOR = map.door, FRONT = map.counterFront, STAGE = map.stage;
     // 席ごとの立ち位置：お客さんの横（通路側）と、机の手前
     const serveAt = map.seats.map((s) => (s.dir === "left" ? { x: s.x + 54, y: s.y - 4, face: "left" } : { x: s.x - 52, y: s.y - 4, face: "right" }));
     const tableAt = map.seats.map((s) => ({ x: s.table[0] + s.table[2] / 2, y: s.table[1] + 127, face: "up" }));
@@ -134,8 +135,21 @@
 
     const straight = (ax, ay, bx, by, k) => { const n = Math.ceil(Math.hypot(bx - ax, by - ay) / k) || 1; for (let i = 0; i <= n; i++) if (!clear(ax + ((bx - ax) * i) / n, ay + ((by - ay) * i) / n)) return false; return true; };
     // 今いる場所から (tx,ty) への道。avoid の人たちは避ける。届かなければ null
+    // 入り口とホールをつなぐ細い通路は、行きと帰りで通る側を分けて、鉢合わせで詰まらないようにする
     function route(m, tx, ty, avoid = []) {
-      const hit = (x, y) => avoid.some((o) => gap(x, y, o.x, o.y) < 1.08);
+      const L = map.lane, east = m.x < L.x0 && tx > L.x1, west = m.x > L.x1 && tx < L.x0;
+      if (east || west) {
+        const y = east ? L.east : L.west, [a, b] = east ? [L.x0, L.x1] : [L.x1, L.x0];
+        if (!avoid.some((o) => o.x > L.x0 - 40 && o.x < L.x1 + 40 && gap(Math.max(L.x0, Math.min(L.x1, o.x)), y, o.x, o.y) < 1.08)) {
+          const p = path(m, a, y, avoid), q = p && path({ x: b, y }, tx, ty, avoid);
+          if (q) return [...p, [b, y], ...q];
+        }
+      }
+      return path(m, tx, ty, avoid);
+    }
+    function path(m, tx, ty, avoid) {
+      // すでに近くにいる相手からは、今より近づかなければ離れていける
+      const near = avoid.map((o) => [o, Math.min(1.08, gap(m.x, m.y, o.x, o.y) * 0.99)]), hit = (x, y) => near.some(([o, k]) => gap(x, y, o.x, o.y) < k);
       let s = -1, best = 1e9; const ci = Math.round(m.x / CELL), cj = Math.round(m.y / CELL);
       for (let j = cj - 2; j <= cj + 2; j++) for (let i = ci - 2; i <= ci + 2; i++) {
         const d = Math.hypot(i * CELL - m.x, j * CELL - m.y);
@@ -163,18 +177,21 @@
       return out;
     }
 
-    const others = (m, player) => [...list.filter((o) => o !== m && !o.gone), ...(player ? [player] : [])];
-    const taken = (m, p, k = 1.3) => list.some((o) => o !== m && !o.gone && ((o.target && gap(o.target.x, o.target.y, p.x, p.y) < k) || (o.state !== "walk" && gap(o.x, o.y, p.x, p.y) < k) || (gap(o.home.x, o.home.y, p.x, p.y) < 1.1)));
+    // 席に着く・舞台を下りる途中は、見た目の位置ではなく hold（足元の場所取り）で当たりを見る
+    const body = (o) => o.hold || o, here = (o) => !o.gone && !o.wait, walkers = (m) => [...list, ...visitors].filter((o) => o !== m && here(o));
+    const others = (m, player) => [...walkers(m).map(body), ...(player ? [player] : [])];
+    const taken = (m, p, k = 1.3) => walkers(m).some((o) => (o.target && gap(o.target.x, o.target.y, p.x, p.y) < k) || (o.state !== "walk" && gap(body(o).x, body(o).y, p.x, p.y) < k) || (o.home && gap(o.home.x, o.home.y, p.x, p.y) < 1.1));
     function rest(m, a, b) { m.state = "idle"; m.t = span(a, b); m.path = []; m.target = null; m.walk = 0; m.block = 0; m.tries = 0; m.speed = SPEED; }
     function drop(m) { m.job = null; m.carry = null; }
     function go(m, p, path, speed = SPEED) { m.state = "walk"; m.target = p; m.path = path; m.speed = speed; m.block = 0; m.tries = 0; }
 
-    const role = (m) => (m.spot === "entrance" && list.filter((o) => !o.gone).length <= 2 ? "solo" : m.spot);
+    const role = (m) => (m.spot === "entrance" && list.filter((o) => !o.gone && !o.leaving).length <= 2 ? "solo" : m.spot);
     // 仕事を1つ選ぶ。同じ仕事は続けず、同じ席に2人は行かない
     function plan(m, world) {
       const w = JOBS[role(m)]; if (!w) return null;
       if (m.stroll) { m.stroll = false; return { kind: "wander", i: 0, steps: [] }; }  // うまくいかなかったら、気分を変えて少し歩く
       const busy = (seat) => list.some((o) => o !== m && !o.gone && o.job?.seat === seat);
+      const waiting = (seat) => world.list.some((g) => g.seat === seat && !g.item);  // 注文した物がまだ来ていない席
       const seats = world.list.filter((g) => !g.leave && g.alpha > 0.9 && !busy(g.seat) && g.seat !== m.lastSeat).map((g) => g.seat);
       const dirty = world.dirty.map((d) => d.seat).filter((i) => !busy(i));
       const empty = serveAt.map((_, i) => i).filter((i) => !busy(i) && i !== m.lastSeat && !world.list.some((g) => g.seat === i));
@@ -184,11 +201,12 @@
       let q = rnd() * kinds.reduce((a, k) => a + w[k], 0), kind = kinds.at(-1);
       for (const k of kinds) if ((q -= w[k]) < 0) { kind = k; break; }
       if (kind !== "bus" && dirty.length && kitchen && m.lastKind !== "bus" && rnd() < 0.25) kind = "bus";  // 食器が残っていたら気づきやすい
+      if (kind !== "deliver" && can.deliver && seats.some(waiting) && rnd() < 0.5) kind = "deliver";
       m.lastKind = kind;
       const pick = (a) => a[Math.floor(rnd() * a.length)];
       if (kind === "serve") { const seat = pick(seats); return { kind, seat, i: 0, steps: [{ at: [serveAt[seat]], act: "table_serving", t: [6, 12], on: "serve" }] }; }
       if (kind === "deliver") {
-        const seat = pick(seats), item = pick(["drink", "omurice", "parfait"]);
+        const hungry = seats.filter(waiting), seat = pick(hungry.length ? hungry : seats), item = pick(["drink", "omurice", "parfait"]);
         return { kind, seat, item, kitchen: true, i: 0, steps: [{ at: pickup, act: "kitchen_counter", t: [3, 6], take: item }, { at: [serveAt[seat]], act: "delivery", t: [4, 8], on: "deliver" }] };
       }
       if (kind === "bus") {
@@ -223,7 +241,7 @@
           m.job.i++;
           if (m.job.steps[m.job.i]?.end && !m.carry) m.job.i++;
         }
-        const next = m.job.steps[m.job.i], guest = world.list.some((g) => g.seat === m.job.seat && !g.leave);
+        const next = m.job.steps[m.job.i], guest = world.list.some((g) => g.seat === m.job.seat && !g.leave && g.alpha > 0.9);
         if (next && !(next.on && !guest)) return work(m, player);
         m.lastSeat = m.job.seat; drop(m);
       }
@@ -271,7 +289,7 @@
       const [tx, ty] = m.path[0], d = Math.hypot(tx - m.x, ty - m.y), s = Math.min(d, m.speed * dt);
       if (d < 0.5) { m.path.shift(); return; }
       const dx = (tx - m.x) / d, dy = (ty - m.y) / d, nx = m.x + dx * s, ny = m.y + dy * s;
-      const wall = others(m, m.spot === "register" ? null : player).find((o) => { const g = gap(nx, ny, o.x, o.y); return g < 1 && g < gap(m.x, m.y, o.x, o.y); });
+      const wall = others(m, m.spot === "register" && !m.toCounter ? null : player).find((o) => { const g = gap(nx, ny, o.x, o.y); return g < 1 && g < gap(m.x, m.y, o.x, o.y); });
       if (!wall) {
         m.x = nx; m.y = ny; m.walk += dt * (m.speed / 200); m.block = Math.max(0, m.block - dt * 0.5);
         m.dir = root.CafeControls.facing(dx, dy, m.dir); return;
@@ -283,51 +301,169 @@
       if (path) { m.path = path; m.block = 0; } else { if (m.job && (m.job.fail = (m.job.fail || 0) + 1) > 5) { api.why["block" + m.job.kind] = (api.why["block" + m.job.kind] || 0) + 1; drop(m); m.stroll = true; } rest(m, 0.8, 2.5); }
     }
 
+    // p まで歩く。着いたら true。じゃまが入っても、少し待って何度でも向かい直す
+    function seek(m, p, dt, player, world, speed) {
+      if (m.state === "walk") { move(m, dt, player, world); return false; }
+      if (Math.hypot(m.x - p.x, m.y - p.y) < 4) return true;
+      if ((m.t = Math.min(m.t, 1.5) - dt) > 0) return false;
+      const wall = others(m, player).filter((o) => o.state !== "walk");
+      // 遠くがふさがっているだけなら、近くまで進んでおく
+      const way = route(m, p.x, p.y, wall) || route(m, p.x, p.y, wall.filter((o) => Math.hypot(o.x - m.x, o.y - m.y) < 130));
+      if (way) go(m, p, way, speed); else rest(m, 0.6, 1.5);
+      return false;
+    }
+    // 床の外（椅子・舞台の階段）を、まっすぐ動かす
+    function glide(m, x, y, speed, dt) {
+      const d = Math.hypot(x - m.x, y - m.y), s = speed * dt;
+      if (d <= s) { m.x = x; m.y = y; m.walk = 0; return true; }
+      m.dir = root.CafeControls.facing(x - m.x, y - m.y, m.dir); m.x += ((x - m.x) / d) * s; m.y += ((y - m.y) / d) * s; m.walk += dt * 0.6; return false;
+    }
+    // 動けない時間が長いか。ご主人様が道をふさいでいても、いつまでも残らないようにする
+    function stuck(m, x, y, dt) { m.stay = Math.hypot(m.x - x, m.y - y) < 0.01 ? (m.stay || 0) + dt : 0; return m.stay > 25; }
+    // 入り口：前の人が進み、出ていく人が近くにいないときに1人ずつ入る
+    let doorT = 0;
+    const doorFree = (player) => doorT <= 0 && gap(DOOR.x, DOOR.y, player.x, player.y) >= 1.3 && walkers(null).every((o) => gap(DOOR.x, DOOR.y, body(o).x, body(o).y) >= 1.8 && !((o.leaving || o.mode === "out") && Math.hypot(o.x - DOOR.x, o.y - DOOR.y) < 220));
+    const doorShut = (m, player, dt) => (m.waitT = (m.waitT || 0) + dt) > (gap(DOOR.x, DOOR.y, player.x, player.y) < 1.3 ? 10 : 60);
+    function comeIn(m) { m.wait = false; m.x = DOOR.x; m.y = DOOR.y; m.dir = "up"; m.alpha = 0; doorT = 0.8; }
+
+    // 退勤：用事をやめて、入り口から帰る
+    function leave(m) {
+      if (m.wait) { m.gone = true; return; }
+      const inside = m.spot === "register" && !m.toCounter;
+      m.leaving = true; m.toHome = m.toCounter = m.stroll = false; m.spot = "leave"; m.home = null; m.stay = 0; drop(m); m.act = null;
+      if (m.show?.phase === "go") endShow(m); else if (m.show) m.show.end = 0;
+      if (!m.show) rest(m, 0.3, 1.5);
+      if (inside) { m.jump = true; m.jumpTo = FRONT; }
+    }
+    // ステージの演出：階段の前へ → 上がる → 歌う → おじぎ → 下りる
+    function endShow(m) { m.show = null; m.hold = null; m.hop = 0; m.act = null; api.star = null; api.nextShow = span(360, 600); if (!m.leaving && !m.toCounter) m.toHome = true; }
+    function cast(dt, held, world) {
+      if (api.star || !world || (api.nextShow -= dt) > 0) return;
+      api.nextShow = 1;
+      const on = list.filter((m) => here(m) && !m.leaving);
+      const c = on.filter((m) => m !== held && m.spot !== "register" && !m.toCounter && !m.jump && !m.job && m.state === "idle" && m.name !== api.lastStar);
+      if (on.length < 3 || !c.length || !world.list.some((g) => g.alpha > 0.9)) return;  // お給仕が手薄なときはやらない
+      const m = c[Math.floor(rnd() * c.length)];
+      m.show = { phase: "go", t: 0, end: span(30, 40) }; m.act = "stage"; m.t = 0; api.star = m; api.lastStar = m.name;
+    }
+    function perform(m, dt, player, world) {
+      const s = m.show, foot = STAGE.foot; s.t += dt;
+      const next = (p) => { s.phase = p; s.t = 0; };
+      if (s.phase === "go") { if (seek(m, foot, dt, player, world, 130)) { m.target = null; m.hold = { x: m.x, y: m.y, state: "idle" }; next("up"); } else if (s.t > 45) endShow(m); }
+      else if (s.phase === "up") { if (glide(m, STAGE.x, STAGE.y, 85, dt)) { m.hold = null; next("sing"); } }
+      else if (s.phase === "sing") {
+        m.x = STAGE.x + Math.sin(s.t * 0.9) * 30; m.walk += dt * 0.7; m.hop = Math.abs(Math.sin(s.t * 5)) * 5;
+        m.dir = ["down", "left", "down", "right"][Math.floor(s.t / 1.7) % 4];
+        if (s.t >= s.end) { next("bow"); m.walk = m.hop = 0; m.dir = "down"; world?.event?.(m, "thanks"); }
+      } else if (s.phase === "bow") {
+        if (s.t < 2.5) return;
+        if (others(m, player).every((o) => gap(foot.x, foot.y, o.x, o.y) >= 1.1)) { m.hold = { ...foot, state: "idle" }; next("down"); }
+        else if (m.leaving && s.t > 40) { m.gone = true; endShow(m); }
+      } else if (glide(m, foot.x, foot.y, 85, dt)) { endShow(m); rest(m, 0.5, 1.5); m.dir = "down"; }
+    }
+    // お客さんの来店・退店。席の前の通路までは歩き、椅子へは横に滑って座る
+    function visit(v, dt, player, world) {
+      const g = v.g, at = serveAt[g.seat], seat = map.seats[g.seat], ox = v.x, oy = v.y;
+      const done = () => { visitors.splice(visitors.indexOf(v), 1); };
+      if (v.gone) { v.walk = 0; if ((v.alpha -= dt * 2) <= 0) done(); return; }
+      if (v.wait && v.mode === "in") {
+        if (g.leave) { world.remove(g); return done(); }
+        if (doorFree(player)) {
+          comeIn(v);
+          const m = list.filter((o) => here(o) && !o.leaving && !o.show && Math.hypot(o.x - v.x, o.y - v.y) < 260).sort((a, b) => Math.hypot(a.x - v.x, a.y - v.y) - Math.hypot(b.x - v.x, b.y - v.y))[0];
+          if (m) world.event?.(m, "welcome");
+        } else if (doorShut(v, player, dt)) { g.fade = 1; done(); }
+        return;
+      }
+      if (v.wait) {  // 立ち上がる前に、横の通路が空くのを待つ
+        if (others(v, player).every((o) => gap(at.x, at.y, o.x, o.y) >= 1.1)) { v.wait = false; v.x = seat.x; v.y = seat.y; v.alpha = 1; v.hold = { x: at.x, y: at.y, state: "idle" }; v.mode = "rise"; world.remove(g); }
+        else if ((v.waitT = (v.waitT || 0) + dt) > 40) { g.fade = -1; done(); }
+        return;
+      }
+      if (v.alpha < 1) v.alpha = Math.min(1, v.alpha + dt * 2.5);
+      if (v.mode === "rise") { if (glide(v, at.x, at.y, 90, dt)) { v.hold = null; v.mode = "out"; rest(v, 0.2, 0.6); } return; }
+      if (v.mode === "sit") { if (glide(v, seat.x, seat.y, 90, dt)) { g.alpha = 1; g.coming = false; done(); } return; }
+      if (v.mode === "in" && g.leave) { v.mode = "out"; world.remove(g); rest(v, 0.2, 0.6); }
+      if (v.mode === "in") {
+        if (seek(v, at, dt, player, world, 95)) { v.target = null; v.hold = { x: v.x, y: v.y, state: "idle" }; v.mode = "sit"; }
+        else if (stuck(v, ox, oy, dt)) { v.gone = true; g.fade = 1; }
+      } else if (seek(v, DOOR, dt, player, world, 105) || stuck(v, ox, oy, dt)) v.gone = true;
+    }
+
     const api = {
-      why: {}, list, grid, gw, gh, clear, route,
+      why: {}, list, visitors, grid, gw, gh, clear, route, body, star: null, lastStar: null, nextShow: span(50, 100),
+      // お客さんを歩いて来させる・帰らせる
+      enter(g) { visitors.push({ kind: "guest", g, look: g.look, mode: "in", wait: true, spot: "guest", x: DOOR.x, y: DOOR.y, dir: "up", alpha: 0, state: "idle", path: [], target: null, walk: 0, block: 0, tries: 0, speed: 95, t: 0, rank: 2 + (g.seat % 3) }); },
+      exit(g) { if (!visitors.some((v) => v.g === g)) { this.enter(g); visitors.at(-1).mode = "out"; } },
+      clearVisitors() { visitors.length = 0; },
       // 出勤中の人たちに合わせる。残っている人は今の場所のまま、新しい持ち場へ歩いて向かう
-      sync(placed, player, first) {
-        for (const m of list) if (!placed.some((p) => p.name === m.name)) m.gone = true;
+      // how: "first"=最初の表示（その場にいる） "quick"=しばらく見ていなかった（ふわっと替わる） なし=入り口から歩く
+      sync(placed, player, how) {
+        for (const m of list) if (!m.gone && !placed.some((p) => p.name === m.name)) { if (how) { if (m.show) endShow(m); m.gone = true; } else if (!m.leaving) leave(m); }
         placed.forEach((p, i) => {
           const home = { x: p.x, y: p.y, face: "down" }, m = list.find((o) => o.name === p.name && !o.gone);
           if (!m) {
-            const n = { ...p, home, state: "idle", dir: "down", path: [], target: null, walk: 0, block: 0, tries: 0, speed: SPEED, t: span(1, 7), alpha: first ? 1 : 0, rank: i % 5, lastPoint: null };
-            list.push(n); if (!first) this.appear(n, player);
-          } else {
-            const moved = m.id !== p.id, counter = moved && (m.spot === "register" || p.spot === "register");
-            Object.assign(m, { ...p, x: m.x, y: m.y, home, rank: i % 5 });
-            if (counter) { m.jump = true; drop(m); m.act = null; m.path = []; m.target = null; m.state = "idle"; m.walk = 0; m.t = 1; }  // カウンターには出入り口がないので、ふわっと入れ替わる
-            else if (moved) { m.toHome = true; if (m.state === "idle") m.t = Math.min(m.t, span(0.5, 6)); }
+            const n = { ...p, home, state: "idle", dir: "down", path: [], target: null, walk: 0, block: 0, tries: 0, speed: SPEED, t: span(1, 7), alpha: how === "first" ? 1 : 0, rank: i % 5, lastPoint: null };
+            list.push(n);
+            if (how === "quick") this.appear(n, player);
+            else if (!how) { n.wait = true; n.t = 0; n.x = DOOR.x; n.y = DOOR.y; n.toHome = true; n.toCounter = p.spot === "register"; }
+            return;
           }
+          const back = m.leaving, moved = back || m.id !== p.id, inside = m.spot === "register" && !m.toCounter && !m.wait;
+          Object.assign(m, { ...p, x: m.x, y: m.y, home, rank: i % 5, leaving: false });
+          if (!moved) return;
+          m.toHome = true; m.toCounter = p.spot === "register" && !inside;
+          if (m.toCounter && !m.wait && !m.show) { drop(m); m.act = null; rest(m, 0.3, 1.5); }  // カウンターには出入り口がないので、前まで歩いて、ふわっと入れ替わる
+          else if (inside) { m.jump = true; m.jumpTo = FRONT; drop(m); m.act = null; rest(m, 1, 1); }
+          else if (m.state === "idle") m.t = Math.min(m.t, span(0.5, 6));
         });
       },
       // 誰とも重ならない場所に現れる
-      appear(m, player) {
+      appear(m, player, to = m.home) {
         const ok = (x, y) => others(m, m.spot === "register" ? null : player).every((o) => gap(x, y, o.x, o.y) >= 1.1);
-        if (ok(m.home.x, m.home.y)) { m.x = m.home.x; m.y = m.home.y; return true; }
+        if (ok(to.x, to.y)) { m.x = to.x; m.y = to.y; return true; }
         let best = 1e9, at = null;
-        for (let k = 0; k < grid.length; k++) if (grid[k]) { const x = (k % gw) * CELL, y = ((k / gw) | 0) * CELL, d = Math.hypot(x - m.home.x, y - m.home.y); if (d < best && ok(x, y)) { best = d; at = [x, y]; } }
+        for (let k = 0; k < grid.length; k++) if (grid[k]) { const x = (k % gw) * CELL, y = ((k / gw) | 0) * CELL, d = Math.hypot(x - to.x, y - to.y); if (d < best && ok(x, y)) { best = d; at = [x, y]; } }
         if (at && m.spot !== "register") { [m.x, m.y] = at; m.toHome = true; return true; }
         return false;
       },
       // held: 話している・ご主人様が向かってきている相手。その間は立ち止まる
       update(dt, player, held, world = null) {
+        doorT -= dt; cast(dt, held, world);
+        for (let i = visitors.length - 1; i >= 0; i--) if (visitors[i] !== held) visit(visitors[i], dt, player, world);
         for (let i = list.length - 1; i >= 0; i--) {
-          const m = list[i];
+          const m = list[i], ox = m.x, oy = m.y;
           if (m.gone) { m.walk = 0; if ((m.alpha -= dt * 2) <= 0) list.splice(i, 1); continue; }
           if (m === held) { m.walk = 0; continue; }
-          if (m.jump) { m.walk = 0; if ((m.alpha -= dt * 2.5) <= 0) { m.alpha = 0; if (this.appear(m, player)) { m.jump = false; m.dir = "down"; } } continue; }
+          if (m.jump) { m.walk = 0; if ((m.alpha -= dt * 2.5) <= 0) { m.alpha = 0; if (this.appear(m, player, m.jumpTo || m.home)) { m.jump = false; m.jumpTo = null; m.dir = "down"; } } continue; }
+          if (m.wait) {  // 出勤：入り口が空くのを待って入る
+            if (doorFree(player)) { comeIn(m); m.coming = 0; world?.event?.(m, "arrive"); }
+            else if (doorShut(m, player, dt) && this.appear(m, player)) { m.wait = m.toCounter = false; m.toHome = m.spot !== "register"; }
+            continue;
+          }
           if (m.alpha < 1) m.alpha = Math.min(1, m.alpha + dt * 2.5);
+          if (m.show) { perform(m, dt, player, world); continue; }
+          if (m.leaving) {
+            if (!m.bye) { m.bye = true; world?.event?.(m, "leave"); }
+            if (seek(m, DOOR, dt, player, world, 130) || stuck(m, ox, oy, dt)) m.gone = true;
+            continue;
+          }
+          // 出勤してから45秒たっても持ち場に着けない（通路がふさがれている）ときは、ふわっと持ち場へ移る
+          if (m.coming !== undefined) {
+            if (Math.hypot(m.x - m.home.x, m.y - m.home.y) < 12 || m.job) m.coming = undefined;
+            else if ((m.coming += dt) > 45) { m.coming = undefined; m.toCounter = m.toHome = false; m.jump = true; m.jumpTo = null; rest(m, 1, 2); continue; }
+          }
+          if (m.toCounter) { if (seek(m, FRONT, dt, player, world, SPEED) || stuck(m, ox, oy, dt)) { m.toCounter = m.toHome = false; m.stay = 0; m.jump = true; m.jumpTo = null; rest(m, 1, 1); } continue; }
           if (m.state === "walk") move(m, dt, player, world);
           else if ((m.t -= dt) <= 0) choose(m, player, world);
           else if (!m.job && m.t > 2 && rnd() < dt * 0.08) m.dir = ["down", "down", "left", "right"][Math.floor(rnd() * 4)];
         }
       },
       // 今の行動に合うセリフの種類
-      actOf: (m) => (m.carry && m.carry !== "empty" ? "delivery" : m.act || (m.spot === "table_serving" || m.spot === "bussing" ? "wander" : m.spot)),
+      actOf: (m) => (m.carry && m.carry !== "empty" ? "delivery" : m.act || (m.toHome || m.toCounter || m.spot === "table_serving" || m.spot === "bussing" ? "wander" : m.spot)),
       // ご主人様に押され続けたら、進む向きの横へよける
       nudge(m, player, dx, dy) {
-        if (m.spot === "register" || m.speed === HURRY) return;
+        if ((m.spot === "register" && !m.toCounter) || m.speed === HURRY || m.hold || m.wait || (m.show && m.show.phase !== "go")) return;
         const away = others(m, player); let best = -1e9, at = null;
         for (let r = 30; r <= 110; r += 20) for (let a = 0; a < 16; a++) {
           const x = m.x + Math.cos((a * Math.PI) / 8) * r, y = m.y + Math.sin((a * Math.PI) / 8) * r * 0.8;
@@ -343,7 +479,7 @@
   root.CafeStaff = { create, gap };
 })(globalThis);
 
-// お客さん（演出）。人数を決め、画面の外で少しずつ入れ替える
+// お客さん（演出）。人数を決め、少しずつ入れ替える
 (function (root) {
   const span = (rnd, a, b) => a + rnd() * (b - a);
   // お日様 2〜3人、お月様 3〜5人。メイドが1人のときは2人まで、閉店中は0人
@@ -353,32 +489,44 @@
     return staff === 1 ? Math.min(2, n) : n;
   }
   function create(seats, rnd = Math.random) {
-    const list = [], dirty = []; let last = 0;  // dirty: お客さんが帰ったあとに残った食器
-    function add(now) {
+    const list = [], dirty = []; let last = null, next = 0;  // dirty: お客さんが帰ったあとに残った食器, next: 次の人が来てよい時刻
+    const pick = (a) => a[Math.floor(rnd() * a.length)];
+    function add(now, seated) {
       const free = seats.map((s, i) => i).filter((i) => !list.some((g) => g.seat === i) && !dirty.some((d) => d.seat === i));
       // 同じ机に向かい合わせや隣り合わせで固まらないよう、離れた席を選びやすくする
       const far = (i) => Math.min(999, ...list.map((g) => Math.hypot(seats[g.seat].x - seats[i].x, seats[g.seat].y - seats[i].y))) * span(rnd, 0.4, 1);
       const seat = free.map((i) => [i, far(i)]).sort((a, b) => b[1] - a[1])[0]?.[0]; if (seat === undefined) return null;
-      const used = list.map((g) => g.look), looks = [0, 1, 2, 3].filter((l) => !used.includes(l)), pool = looks.length ? looks : [0, 1, 2, 3];
-      const g = { seat, look: pool[Math.floor(rnd() * pool.length)], item: ["drink", "omurice", "parfait"][Math.floor(rnd() * 3)], until: now + span(rnd, 20, 30) * 60000, phase: rnd() * 20, alpha: 0 };
+      const used = list.map((g) => g.look), looks = [0, 1, 2, 3].filter((l) => !used.includes(l)), order = pick(["drink", "omurice", "parfait"]);
+      const g = { seat, look: pick(looks.length ? looks : [0, 1, 2, 3]), order, item: seated ? order : null, sat: 0, until: now + span(rnd, 20, 30) * 60000, phase: rnd() * 20, alpha: seated ? 1 : 0, coming: !seated };
       list.push(g); return g;
     }
     return {
       list, dirty,
       serve(seat, item) { const g = list.find((x) => x.seat === seat); if (g && item) { g.item = item; g.pop = 1; } },
       clear(seat) { const i = dirty.findIndex((d) => d.seat === seat); if (i >= 0) dirty.splice(i, 1); return i >= 0; },
-      // seen(席): 画面に見えているか。見えている間は入れ替えない（3分過ぎたら、ふわっと替える）
-      sync(now, count, seen = () => false, busy = () => false) {
-        if (Math.abs(now - last) > 40 * 60000 && last) list.length = dirty.length = 0;  // 長く閉じていたときは最初から
-        const first = !list.length; last = now;
-        if (!count) { list.length = dirty.length = 0; return; }
+      // 席を立った。食べていた人の席には、食器が残る
+      remove(g) { const i = list.indexOf(g); if (i < 0) return; list.splice(i, 1); if (g.item && dirty.length < 3) dirty.push({ seat: g.seat, until: last + 6 * 60000 }); },
+      // walk: 入り口から歩かせる相手（CafeStaff）。通路が混まないよう、来るのも帰るのも少しずつ
+      sync(now, count, walk, busy = () => false) {
+        const first = last === null || Math.abs(now - last) > 40 * 60000; last = now;  // 長く閉じていたときは最初から
+        if (first) { list.length = dirty.length = 0; walk.clearVisitors(); for (let n = 0; n < count; n++) { const g = add(now, true); if (g) g.until -= rnd() * 15 * 60000; } return; }
+        const go = (g) => { g.leave = true; walk.exit(g); next = Math.max(next, now + span(rnd, 10, 30) * 1000); };
         for (let i = dirty.length - 1; i >= 0; i--) if (now > dirty[i].until && !busy(dirty[i].seat)) dirty.splice(i, 1);
-        for (const g of list) if (now >= g.until && !busy(g.seat) && (!seen(seats[g.seat]) || now >= g.until + 180000)) g.leave = true;
+        if (!count) { for (const g of list) if (!g.leave) go(g); next = now + span(rnd, 20, 40) * 1000; return; }
         const stay = list.filter((g) => !g.leave);
-        if (stay.length > count) { const g = stay.find((x) => !seen(seats[x.seat]) && !busy(x.seat)); if (g) g.leave = true; }
-        for (let n = list.filter((g) => !g.leave).length; n < count; n++) { const g = add(now); if (g && first) { g.alpha = 1; g.until -= rnd() * 15 * 60000; } }
+        if (walk.visitors.length < 2) {
+          const g = stay.find((x) => !x.coming && !busy(x.seat) && (now >= x.until || stay.length > count));
+          if (g) go(g);
+          else if (stay.length < count && now >= next) { const n = add(now, false); if (n) { walk.enter(n); next = now + span(rnd, 15, 45) * 1000; } }
+        }
       },
-      update(dt) { for (let i = list.length - 1; i >= 0; i--) { const g = list[i]; g.alpha += (g.leave ? -1 : 1) * dt * 1.5; if (g.alpha > 1) g.alpha = 1; if (g.pop) g.pop = Math.max(0, g.pop - dt * 3); if (g.alpha <= 0 && g.leave) { list.splice(i, 1); if (dirty.length < 3) dirty.push({ seat: g.seat, until: last + 6 * 60000 }); } } },
+      update(dt) {
+        for (const g of [...list]) {
+          if (g.pop) g.pop = Math.max(0, g.pop - dt * 3);
+          if (g.fade) { g.alpha = Math.max(0, Math.min(1, g.alpha + g.fade * dt * 1.5)); if (g.fade > 0 && g.alpha === 1) { g.fade = 0; g.coming = false; } else if (g.fade < 0 && !g.alpha) this.remove(g); }  // 道をふさがれて歩けなかったとき
+          if (!g.coming && !g.item && !g.leave && (g.sat += dt) > 120) { g.item = g.order; g.pop = 1; }  // 手が足りないときも、2分で届いたことにする
+        }
+      },
     };
   }
   root.CafeGuests = { want, create };
@@ -387,16 +535,18 @@
 // エモートとミニ吹き出し。うるさくならないよう、同時に2つまで・同じ人は10秒以上あける
 (function (root) {
   const ICON = 1.5, TEXT = 2.5, WAIT = 10, MAX = 2;
-  const TEXTS = { serve: ["おいしくな〜れ♪", "萌え萌えきゅん♡", "ゆっくりしてね♪", "かんぱ〜い♪"], deliver: ["お待たせしました♪", "どうぞ〜♪"] };
+  const TEXTS = { serve: ["おいしくな〜れ♪", "萌え萌えきゅん♡", "ゆっくりしてね♪", "かんぱ〜い♪"], deliver: ["お待たせしました♪", "どうぞ〜♪"],
+    arrive: ["お給仕がんばるよ♪"], leave: ["お先に失礼します♪"], welcome: ["おかえりなさい♪", "ようこそ〜♪"], thanks: ["ありがと〜♪"] };
   const ICONS = { serve: ["heart", "chat", "sparkle"], deliver: ["sparkle", "heart"], wiped: ["sparkle"], clear: ["sparkle"] };
   function create(rnd = Math.random) {
     const list = [], pick = (a) => a[Math.floor(rnd() * a.length)]; let now = 0;
     return {
       list,
       add(m, kind) {
-        if (list.length >= MAX || now < (m.quiet ?? 0) || !ICONS[kind]) return null;
+        const always = TEXTS[kind] && !ICONS[kind];  // 出退勤などのあいさつは、いつも文字で出す
+        if (list.length >= MAX || now < (m.quiet ?? 0) || (!ICONS[kind] && !always)) return null;
         if (kind === "wiped" && rnd() < 0.7) return null;  // 片付けは控えめに
-        const text = TEXTS[kind] && rnd() < 1 / 3 ? pick(TEXTS[kind]) : null, life = text ? TEXT : ICON;
+        const text = TEXTS[kind] && (always || rnd() < 1 / 3) ? pick(TEXTS[kind]) : null, life = text ? TEXT : ICON;
         const e = { m, text, icon: text ? null : pick(ICONS[kind]), life, t: 0 };
         m.quiet = now + life + WAIT; list.push(e); return e;
       },
