@@ -8,8 +8,8 @@ const CELL = 10, FOOT_W = 11, FOOT_H = 8, SPEED = 260, SCALE = 2.1;  // SCALE: �
 const MAID_RX = 30.6, MAID_RY = 18;  // 足元の当たり判定（ご主人様の足の大きさ込みの楕円）。縦横比は roster.js の RX:RY と同じにする
 const coarse = matchMedia("(pointer: coarse)");
 const GUIDE = () => document.body.classList.contains("touch")
-  ? "床やメイドのタップでも歩けます。2本指で拡大・縮小。お客さん・会計・ライブは演出です"
-  : "WASD・矢印キー・クリックで移動。Space / Enter で話す・調べる。ホイールで拡大・縮小。お客さん・会計・ライブは演出です";
+  ? "床やメイドのタップでも歩けます。2本指で拡大・縮小。お客さん・会計・チェキ・ライブは演出です"
+  : "WASD・矢印キー・クリックで移動。Space / Enter で話す・調べる。ホイールで拡大・縮小。お客さん・会計・チェキ・ライブは演出です";
 
 let map, bg, db, light, cam = { x: 0, y: 0, s: 1, to: 1, w: 0, h: 0, ox: 0, oy: 0, mode: "auto" };  // to: 目標の倍率, ox/oy: 見回し中のずれ
 let grid, gw, gh, casts = {};
@@ -437,7 +437,12 @@ function drawMaid(m, dir, stepNo, bob) {
   if (dir === "up") tray();
   drawChar(m, dir, stepNo, bob);
   if (dir !== "up") tray();
-  if (m.tamb?.phase === "play") {  // タンバリン。顔の横で、リズムに合わせて振る
+  if (m.tamb?.photo) {  // カメラ係。頭の上にかまえて撮る
+    if (m.tamb.phase !== "play") return;
+    const k = SCALE * 0.95, x = m.x + 4, y = m.y - 114 + bob;
+    g.lineCap = "round"; for (const [w, c] of [[11, "#3a2638"], [7, "#f8dccb"]]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(m.x - 22, m.y - 50); g.lineTo(x - 17, y + 8); g.moveTo(m.x + 22, m.y - 50); g.lineTo(x + 17, y + 8); g.stroke(); }
+    g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1; g.drawImage(CafeSprites.camera(), x - 9.5 * k, y - 9 * k, 19 * k, 15 * k); g.imageSmoothingEnabled = smoothBg();
+  } else if (m.tamb?.phase === "play") {  // タンバリン。顔の横で、リズムに合わせて振る
     const s = reduceMotion.matches ? 0 : m.tamb.t * 10, k = SCALE * 0.9;
     g.save(); g.translate(m.x + (side || 1) * 25, m.y - 56 + bob + Math.sin(s) * 3); g.rotate(Math.sin(s) * 0.35); g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1;
     g.drawImage(CafeSprites.tambourine(), -7.5 * k, -7.5 * k, 15 * k, 15 * k); g.restore(); g.imageSmoothingEnabled = smoothBg();
@@ -476,7 +481,7 @@ function drawEmote(e) {
   if (e.text && e.hail) {
     label(e.text, m.x, hailTop(e) + up, { ...HAIL, inside: seenOnScreen(m) });
     if (e.t < 1.6) { g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1; g.drawImage(CafeSprites.emote(e.after), m.x + 26, m.y - 92 + up, 15 * k, 15 * k); g.imageSmoothingEnabled = true; }
-  } else if (e.text) label(e.text, m.x, m.y - 108 - (m === near ? 50 : 25) / cam.s + up, { size: 12, bg: "#fff4d6", ink: "#8a4b12", inside: seenOnScreen(m) });
+  } else if (e.text) label(e.text, m.x, shooting(m) ? m.y + 56 / cam.s : m.y - 108 - (m === near ? 50 : 25) / cam.s + up, { size: 12, bg: "#fff4d6", ink: "#8a4b12", inside: seenOnScreen(m) });
   else { g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1; g.drawImage(CafeSprites.emote(e.icon), m.x + 24, m.y - 108 + up, 15 * k, 15 * k); g.imageSmoothingEnabled = true; }
   g.globalAlpha = 1;
 }
@@ -497,7 +502,7 @@ function drawItem(u, t) {
   if (!u.item) return;  // まだ届いていない
   const s = map.seats[u.seat], { x, y } = platePos(s, u.item), c = (t / 1000 + u.phase) % 19, k = 2;
   if (u.item === "drink" && c > 14 && c < 16.5 && !reduceMotion.matches) return;  // 飲んでいる間は手元にある
-  g.globalAlpha = u.alpha; g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1;
+  g.globalAlpha = u.away ? 1 : u.alpha; g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1;
   g.drawImage(CafeSprites.item(u.item === "omurice" && u.art ? `omurice_${u.art}` : u.item), x, y - (u.pop && !reduceMotion.matches ? Math.sin(u.pop * Math.PI) * 10 : 0), 18 * k, 16 * k);
   g.imageSmoothingEnabled = smoothBg(); g.globalAlpha = 1;
 }
@@ -554,6 +559,30 @@ function drawShow(t) {
   g.restore();
   g.globalAlpha = a; label("♪ ライブ中（演出）", ...sign, { size: 11, bg: "#fff4d6", ink: "#8a4b12" }); g.globalAlpha = 1;
 }
+// ---------- チェキ ----------
+const shooting = (m) => !!m.tamb?.photo && m.tamb.phase === "play";  // カメラ係の名札は、カメラとステージに重ならないよう足元に出す
+// フラッシュはステージの周りだけを短く照らす（画面全体は光らせない）。撮れた写真は、少しのあいだふたりの上に浮かべる
+function drawCheki() {
+  const P = staff.photo; if (P?.phase !== "pose" || closed) return;
+  const { x, y, cheki, sign } = map.stage, still = reduceMotion.matches, shot = staff.SHOTS[P.shots - 1], k = P.shots ? 1 - (P.t - shot) / 0.25 : 0;
+  if (k > 0) {
+    const a = k * (still ? 0.2 : 0.9), f = (fx, fy, r, b) => { const q = g.createRadialGradient(fx, fy, 0, fx, fy, r); q.addColorStop(0, `rgba(255,250,240,${b})`); q.addColorStop(0.5, `rgba(255,250,240,${b * 0.45})`); q.addColorStop(1, "rgba(255,250,240,0)"); g.fillStyle = q; g.fillRect(fx - r, fy - r, r * 2, r * 2); };
+    f(x, y - 30, 230, a); f(P.cam.x + 4, P.cam.y - 122, 50, a);
+  }
+  const t = P.t - staff.SHOTS.at(-1) - 0.5;
+  if (t > 0) {
+    const e = Math.min(1, t / 0.4), w = 92, h = 108, px = x, py = y - 176 - (still ? 0 : (1 - e) * -40);
+    g.save(); g.globalAlpha = Math.min(1, e, Math.max(0, (staff.POSE - P.t) / 0.4)); g.translate(px, py); if (!still) g.rotate(-0.06 + Math.sin(t * 2) * 0.02);
+    g.fillStyle = "rgb(40 25 45 / .35)"; g.fillRect(-w / 2 + 3, -h / 2 + 4, w, h); g.fillStyle = "#fffdf8"; g.fillRect(-w / 2, -h / 2, w, h);
+    g.fillStyle = "#ffd3e4"; g.fillRect(-39, -47, 78, 72); g.fillStyle = "#ffe9f2"; for (let i = 0; i < 4; i++) g.fillRect(-39 + i * 20, -47, 10, 72);
+    g.beginPath(); g.rect(-39, -47, 78, 72); g.clip(); g.imageSmoothingEnabled = 1.2 * cam.s * cam.dpr < 1;
+    const c = CafeSprites, s = 1.3; g.drawImage(P.maid.sprite("down", 0), -20 - (c.W * s) / 2, -36, c.W * s, c.H * s); g.drawImage(c.guestWalk[P.guest.look]("down", 0), 20 - (c.W * s) / 2, -36, c.W * s, c.H * s);
+    g.restore(); g.save(); g.globalAlpha = Math.min(1, e, Math.max(0, (staff.POSE - P.t) / 0.4)); g.translate(px, py); if (!still) g.rotate(-0.06 + Math.sin(t * 2) * 0.02);
+    g.fillStyle = "#f0578f"; for (const [a, b, n, m] of [[-6, 32, 4, 4], [2, 32, 4, 4], [-8, 35, 16, 4], [-6, 39, 12, 3], [-3, 42, 6, 3]]) g.fillRect(a, b, n, m);  // 手描き風のハート
+    g.restore(); g.imageSmoothingEnabled = smoothBg();
+  }
+  label("チェキ撮影中（演出）", ...sign, { size: 11, bg: "#fff4d6", ink: "#8a4b12" });
+}
 function drawBoard() {
   const { x, y } = map.board;
   g.fillStyle = "#8a5a3b"; g.fillRect(x - 36, y - 24, 6, 24); g.fillRect(x + 30, y - 24, 6, 24);
@@ -589,7 +618,7 @@ function draw(t) {
     { y: me.y, f: () => drawChar(me, me.dir, me.walk ? 1 + (Math.floor(me.walk * 8) % 2) : 0, 0) },
     ...maids.map((m, i) => ({ y: m.y, f: () => drawMaid(m, !painting(m) && (talking === m || (near === m && !m.walk) || me.goal === m) ? face(m) : m.dir, m.walk ? 1 + (Math.floor(m.walk * 9) % 2) : 0, m.hop && !reduceMotion.matches ? -m.hop : m.walk ? 0 : i % 2 ? breathe : -breathe) })),
     ...maids.filter(painting).map((m) => ({ y: Math.max(m.y, topOf(map.seats[m.job.seat])) + 0.2, f: () => drawKetchup(m) })),
-    ...staff.visitors.filter((v) => !v.wait).map((v) => ({ y: v.y + 0.5, f: () => { v.sprite ??= CafeSprites.guestWalk[v.look]; drawChar(v, v.dir, v.walk ? 1 + (Math.floor(v.walk * 9) % 2) : 0, 0); } })),
+    ...staff.visitors.filter((v) => !v.wait).map((v) => ({ y: v.y + 0.5, f: () => { v.sprite ??= CafeSprites.guestWalk[v.look]; drawChar(v, v.dir, v.walk ? 1 + (Math.floor(v.walk * 9) % 2) : 0, v.hop && !reduceMotion.matches ? -v.hop : 0); } })),
     ...guests.list.flatMap((u) => { const s = map.seats[u.seat]; return [{ y: s.y + 0.6, f: () => drawGuest(u, t) }, { y: topOf(s), f: () => drawItem(u, t) }]; }),
     ...guests.dirty.map((d) => { const s = map.seats[d.seat]; return { y: topOf(s), f: () => drawItem({ seat: d.seat, item: "empty", alpha: 1, phase: 0 }, t) }; }),
     { y: map.board.y, f: drawBoard },
@@ -603,12 +632,12 @@ function draw(t) {
   }
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "low";
   CafeLight.paint(g, light, map.size, CafeLight.nightness(clock()), t, { closed, still: reduceMotion.matches, live: showK, plain: quality > 1 });
-  drawShow(t);
+  drawShow(t); drawCheki();
   const far = overview();  // 全体表示では名札が重なるので、♡の人だけ残す
-  for (const m of maids) if (m.alpha > 0.5 && (!far || m.fav || m === near)) label(m.fav ? `♥ ${m.name}` : m.name, m.x, m.y - 108, m.fav ? { bg: "#ffe1ee", ink: "#b81f60" } : {});
+  for (const m of maids) if (m.alpha > 0.5 && (!far || m.fav || m === near)) label(m.fav ? `♥ ${m.name}` : m.name, m.x, shooting(m) ? m.y + 30 / cam.s : m.y - 108, m.fav ? { bg: "#ffe1ee", ink: "#b81f60" } : {});
   if (!far) label("シフト掲示板", map.board.x, map.board.y - 82);
   if (!near) label("ご主人様", me.x, me.y - 108, { size: 11, bg: "rgb(20 19 29 / .8)", ink: "#fff" });
-  if (near && !talking && !listOpen) label(near.kind === "board" ? "▼ 調べる" : "▼ 話す", near.x, near.y - (near.kind === "board" ? 82 : 108) - 24 / cam.s, { bg: "#d42f77", ink: "#fff" });
+  if (near && !talking && !listOpen) label(near.kind === "board" ? "▼ 調べる" : "▼ 話す", near.x, shooting(near) ? near.y + 56 / cam.s : near.y - (near.kind === "board" ? 82 : 108) - 24 / cam.s, { bg: "#d42f77", ink: "#fff" });
   if (!talking && !overview()) for (const e of [...emotes.list].sort((a, b) => a.m.y - b.m.y)) drawEmote(e);
   if (me.path.length) { const [x, y] = me.path[me.path.length - 1]; g.strokeStyle = "#f04a8e"; g.lineWidth = 3; g.beginPath(); g.ellipse(x, y, 16, 7, 0, 0, 7); g.stroke(); }
   if (DEBUG) {
@@ -680,6 +709,7 @@ async function getJSON(u) {
     staff = CafeStaff.create(map); guests = CafeGuests.create(map.seats); emotes = CafeEmotes.create(); welcome = CafeWelcome.create(db.welcome, staff, emotes);
     guests.arrive = (v) => { if (!talking && staff.live?.phase !== "on" && !overview()) welcome.guest(v, seenOnScreen); };
     if (Q.has("tidy")) staff.nextTidy = 6;  // ?tidy でレジの整理をすぐに試す
+    if (Q.has("cheki")) staff.nextPhoto = 6;  // ?cheki でチェキ撮影をすぐに試す
     if (Q.has("stage")) staff.nextShow = 6;  // ?stage でステージの演出をすぐに試す
     guests.event = (m, kind) => { if (!talking && !overview() && seenOnScreen(m)) emotes.add(m, kind); };
     buildGrid(); syncRoster(); resize(); syncGuests();
