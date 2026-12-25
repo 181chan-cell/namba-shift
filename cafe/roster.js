@@ -256,6 +256,10 @@
         m.lastSeat = m.job.seat; drop(m);
       }
       m.act = null;
+      if (api.live?.phase === "on" && !m.toHome) {  // 本番中は新しい用事を始めず、その場で見守る。左の通路にいたら、ホールへ戻る
+        if (m.x > 604) { m.act = "watch"; m.dir = api.toStage(m); return rest(m, 1, 2); }
+        m.toHome = true;
+      }
       if (world && !m.toHome) {
         const job = plan(m, world);
         if (job?.steps.length) { m.job = job; return work(m, player); }
@@ -288,7 +292,7 @@
         const f = m.target?.face; if (m.target === m.home) { m.toHome = false; m.act = null; }
         m.dir = f || "down";
         // すり抜けた先に人が立っていたら、そこには止まらずに行き先を変える
-        if (!m.g && !m.leaving && !m.show && !m.till && others(m, player).some((o) => o.state !== "walk" && gap(m.x, m.y, o.x, o.y) < 0.95)) { drop(m); m.act = null; m.stroll = true; return rest(m, 0.1, 0.4); }
+        if (!m.g && !m.leaving && !m.show && !m.tamb && !m.till && others(m, player).some((o) => o.state !== "walk" && gap(m.x, m.y, o.x, o.y) < 0.95)) { drop(m); m.act = null; m.stroll = true; return rest(m, 0.1, 0.4); }
         const st = m.speed !== HURRY && m.job?.steps[m.job.i];
         if (!st) return rest(m, ...(m.job ? [0.5, 1.5] : [4, 12]));
         m.job.there = true; rest(m, ...st.t);
@@ -347,7 +351,8 @@
       if (m.wait) { m.gone = true; return; }
       const inside = m.till && m.till.phase !== "go";
       m.leaving = true; m.till = null; m.toHome = m.stroll = false; m.spot = "leave"; m.home = null; m.stay = 0; drop(m); m.act = null;
-      if (m.show?.phase === "go") endShow(m); else if (m.show) m.show.end = 0;
+      m.tamb = null; m.hop = 0;
+      if (m.show?.phase === "go") endShow(m); else if (m.show) m.show.quit = true;
       if (!m.show) rest(m, 0.3, 1.5);
       if (inside) { m.jump = true; m.jumpTo = TILL.side; }
     }
@@ -359,7 +364,7 @@
       if (on.some((m) => m.till)) return;
       const need = due().length > 0;
       if (!need && ((api.nextTidy -= dt) > 0 || on.length < 3)) return;
-      const ok = on.filter((m) => m !== held && !m.show && !m.jump && m.coming === undefined && !(m.noTill > 0));
+      const ok = on.filter((m) => m !== held && !m.show && !m.tamb && !m.jump && m.coming === undefined && !(m.noTill > 0));
       let c = ok.filter((m) => !m.job);
       if (!c.length && visitors.some((v) => v.at && v.payT > 4)) c = ok.filter((m) => !m.carry && m.act !== "drawing");  // みんな忙しいときは、手ぶらの人が用事を切り上げる
       if (!c.length) return;
@@ -386,31 +391,68 @@
         else if ((q.idle += dt) > 1.5) q.phase = "exit";
       } else if ((m.alpha -= dt * 4) <= 0) { m.alpha = 0; api.appear(m, player, TILL.side); endTill(m); }
     }
-    // ステージの演出：階段の前へ → 上がる → 歌う → おじぎ → 下りる
-    function endShow(m) { m.show = null; m.hold = null; m.hop = 0; m.act = null; api.star = null; api.nextShow = span(360, 600); if (!m.leaving) m.toHome = true; }
-    function cast(dt, held, world) {
-      if (api.star || !world || (api.nextShow -= dt) > 0) return;
-      api.nextShow = 1;
-      const on = list.filter((m) => here(m) && !m.leaving);
-      const c = on.filter((m) => m !== held && !m.till && !m.jump && !m.job && m.state === "idle" && m.name !== api.lastStar);
-      if (on.length < 3 || !c.length || !world.list.some((g) => g.alpha > 0.9)) return;  // お給仕が手薄なときはやらない
-      const m = c[Math.floor(rnd() * c.length)];
-      m.show = { phase: "go", t: 0, end: span(30, 40) }; m.act = "stage"; m.t = 0; api.star = m; api.lastStar = m.name;
+    // ライブ：集合（gather）→ 本番（on）→ おじぎして下りる（end）。出演1〜2人とタンバリン1人。人数は、そのときのメイドの数で決める
+    const LIVE = { 1: { stars: 1, tamb: 0, dur: [18, 22], next: [660, 780] }, 2: { stars: 1, tamb: 1, dur: [23, 27], next: [480, 600] }, 3: { stars: 1, tamb: 1, dur: [37, 43], next: [300, 420] }, 4: { stars: 2, tamb: 1, dur: [37, 43], next: [300, 420] } };
+    const working = () => list.filter((m) => here(m) && !m.leaving);
+    function endShow(m) { m.show = null; m.hold = null; m.hop = 0; m.act = null; if (!m.leaving) m.toHome = true; }
+    function endTamb(m) { m.tamb = null; m.hop = 0; m.act = null; rest(m, 0.5, 2); if (!m.leaving) m.toHome = true; }
+    function liveTick(dt, held, world) {
+      const L = api.live, on = working();
+      if (!L) {
+        if (!world || !on.length || (api.nextShow -= dt) > 0) return;
+        api.nextShow = 1;
+        if (!world.list.some((g) => g.alpha > 0.9 && !g.leave) || (on.length <= 2 && visitors.some((v) => v.due && !v.gone))) return;
+        const plan = LIVE[Math.min(4, on.length)];
+        const c = on.filter((m) => m !== held && !m.till && !m.jump && !m.carry && m.act !== "drawing" && m.coming === undefined && m.alpha > 0.9);
+        if (c.length < 1 + plan.tamb) return;
+        const seen = (m) => (api.lastStars.includes(m.name) ? 2 : 0) + (m.job ? 1 : 0);  // 前回出た人と、用事のある人は後回し
+        const order = c.map((m) => [m, seen(m) + rnd()]).sort((a, b) => a[1] - b[1]).map((a) => a[0]), stars = order.splice(0, Math.min(plan.stars, order.length - plan.tamb));
+        const spot = STAGE.tamb.find((p) => !list.some((o) => here(o) && o.state !== "walk" && gap(o.x, o.y, p.x, p.y) < 1.1)) || STAGE.tamb[0];
+        const near = (m) => Math.hypot(m.x - spot.x, m.y - spot.y), tamb = plan.tamb ? order.reduce((a, b) => (near(b) < near(a) ? b : a)) : null;
+        for (const m of [...stars, ...(tamb ? [tamb] : [])]) { drop(m); rest(m, 0, 0); m.toHome = m.stroll = false; }
+        stars.forEach((m, i) => { m.show = { phase: "go", t: 0, slot: i, x: stars.length > 1 ? STAGE.mics[i] : STAGE.x, sway: stars.length > 1 ? 12 : 30 }; m.act = "stage"; });
+        if (tamb) { tamb.tamb = { phase: "go", t: 0, at: spot }; tamb.act = "tambourine"; }
+        api.lastStars = stars.map((m) => m.name); api.live = { phase: "gather", t: 0, dur: span(...plan.dur), stars, tamb }; api.nextShow = span(...plan.next);
+        return;
+      }
+      L.t += dt; L.stars = L.stars.filter((m) => !m.gone && m.show); if (L.tamb && (L.tamb.gone || !L.tamb.tamb)) L.tamb = null;
+      const up = L.stars.filter((m) => !m.show.quit);
+      if (L.phase === "gather") {
+        if (up.length && up.every((m) => m.show.phase === "ready") && (!L.tamb || L.tamb.tamb.phase === "play" || L.t > 30)) { L.phase = "on"; L.t = 0; for (const m of up) { m.show.phase = "sing"; m.show.t = 0; } world?.event?.(up[0], "live"); }
+        else if (!up.length || L.t > 45) { finish(L); api.nextShow = Math.min(api.nextShow, 90); }  // 集まれなければ中止
+      } else if (L.phase === "on" && (L.t >= L.dur || !up.length)) { finish(L); if (up[0]) world?.event?.(up[0], "thanks"); }
+      else if (L.phase === "end" && !L.stars.length) api.live = null;
     }
-    function perform(m, dt, player, world) {
-      const s = m.show, foot = STAGE.foot; s.t += dt;
+    function finish(L) { L.phase = "end"; L.t = 0; for (const m of list) if (m.act === "watch") m.act = null; for (const m of L.stars) m.show.phase === "go" ? endShow(m) : (m.show.quit = true); if (L.tamb?.tamb) endTamb(L.tamb); L.tamb = null; }
+    // held: ご主人様と話している間も、ライブは進む（歩いている途中だけ立ち止まる）
+    function perform(m, dt, player, world, held) {
+      const s = m.show, foot = STAGE.foot, mates = api.live ? api.live.stars.filter((o) => o !== m && o.show) : []; s.t += dt;
       const next = (p) => { s.phase = p; s.t = 0; };
-      if (s.phase === "go") { if (seek(m, foot, dt, player, world, 130)) { m.target = null; m.hold = { x: m.x, y: m.y, state: "idle" }; next("up"); } else if (s.t > 45) endShow(m); }
-      else if (s.phase === "up") { if (glide(m, STAGE.x, STAGE.y, 85, dt)) { m.hold = null; next("sing"); } }
+      const bow = () => { next("bow"); m.walk = m.hop = 0; m.dir = "down"; };
+      if (s.phase === "go") {  // 階段は1人ずつ。2人目は横で待つ
+        if (m === held) return;
+        const wait = mates.some((o) => o.show.phase === "up" || o.show.phase === "down" || (o.show.phase === "go" && o.show.slot < s.slot)), to = wait ? STAGE.queue : foot;
+        if (s.to !== to) { s.to = to; rest(m, 0, 0); }
+        if (seek(m, to, dt, player, world, 130, 60) && !wait) { m.target = null; m.hold = { x: m.x, y: m.y, state: "idle" }; next("up"); }
+      } else if (s.phase === "up") { if (glide(m, s.x, STAGE.y, 85, dt)) { m.hold = null; next("ready"); m.dir = "down"; } }
+      else if (s.phase === "ready") { m.dir = "down"; m.walk = 0; if (s.quit) bow(); }
       else if (s.phase === "sing") {
-        m.x = STAGE.x + Math.sin(s.t * 0.9) * 30; m.walk += dt * 0.7; m.hop = Math.abs(Math.sin(s.t * 5)) * 5;
-        m.dir = ["down", "left", "down", "right"][Math.floor(s.t / 1.7) % 4];
-        if (s.t >= s.end) { next("bow"); m.walk = m.hop = 0; m.dir = "down"; world?.event?.(m, "thanks"); }
+        if (s.quit) return bow();
+        m.hop = Math.abs(Math.sin(s.t * 5)) * 5;
+        if (m === held) { m.walk = 0; return; }
+        const x = s.x + Math.sin(s.t * 0.9 + s.slot * Math.PI) * s.sway, d = x - m.x; m.x += Math.sign(d) * Math.min(Math.abs(d), 60 * dt); m.walk += dt * 0.7;
+        m.dir = ["down", "left", "down", "right"][(Math.floor(s.t / 1.7) + s.slot * 2) % 4];
       } else if (s.phase === "bow") {
-        if (s.t < 2.5) return;
-        if (others(m, player).every((o) => gap(foot.x, foot.y, o.x, o.y) >= 1.1)) { m.hold = { ...foot, state: "idle" }; next("down"); }
-        else if (s.t > 8) { m.hold = { ...foot, state: "idle" }; next("down"); }  // ふさがれたままでも下りて、すれ違う
-      } else if (glide(m, foot.x, foot.y, 85, dt)) { endShow(m); rest(m, 0.5, 1.5); m.dir = "down"; }
+        if (s.t < 2.5 || m === held || mates.some((o) => o.show.phase === "down" || (o.show.phase === "bow" && o.show.slot < s.slot))) return;
+        if ((s.w = (s.w || 0) + dt) > 6 || others(m, player).every((o) => gap(foot.x, foot.y, o.x, o.y) >= 1.1)) { m.hold = { ...foot, state: "idle" }; next("down"); }  // ふさがれたままでも下りて、すれ違う
+      } else if (glide(m, foot.x, foot.y, 85, dt)) { endShow(m); rest(m, 0.2, 0.6); m.dir = "down"; }
+    }
+    function tambourine(m, dt, player, world, held) {
+      const q = m.tamb; q.t += dt;
+      if (q.phase === "go") {
+        if (m === held) return;
+        if (seek(m, q.at, dt, player, world, 140, 60)) { q.phase = "play"; q.t = 0; m.target = null; } else if (q.t > 35) endTamb(m);
+      } else { const on = api.live?.phase === "on"; m.walk = 0; m.hop = on ? Math.abs(Math.sin(q.t * 5)) * 4 : 0; m.dir = !on || Math.floor(q.t / 2.4) % 3 === 0 ? "down" : q.at.face; }
     }
     // お客さんの来店・退店。席の前の通路までは歩き、椅子へは横に滑って座る
     function visit(v, dt, player, world) {
@@ -445,10 +487,13 @@
 
     const api = {
       // お出迎えに加われる人（ステージ・お絵描き・会計・出退勤の途中の人は、そのまま続ける）
-      canGreet: (m) => here(m) && !m.leaving && !m.show && !m.till && !m.jump && m.coming === undefined && m.act !== "drawing" && m.alpha > 0.9,
+      canGreet: (m) => here(m) && !m.leaving && !m.show && !m.tamb && !m.till && !m.jump && m.coming === undefined && m.act !== "drawing" && m.alpha > 0.9,
+      toStage: (o) => root.CafeControls.facing(STAGE.x - o.x, STAGE.y - 40 - o.y, "up"),
       // at のほうを向いて、少しのあいだ立ち止まる
       greet(m, at, t, hop) { m.greet = { x: at.x, y: at.y, t, all: t, hop }; },
-      why: {}, list, visitors, drawAt, grid, gw, gh, clear, route, body, star: null, lastStar: null, nextShow: span(50, 100), nextTidy: span(120, 300),
+      why: {}, list, visitors, drawAt, grid, gw, gh, clear, route, body, live: null, lastStars: [], nextShow: span(60, 100),
+      // メイドが2人以下のライブ中は、会計に立てる人がいないので、お客さんは席を立たない
+      hold: () => !!api.live && working().length <= 2, nextTidy: span(120, 300),
       // お客さんを歩いて来させる・帰らせる
       enter(g) { visitors.push({ kind: "guest", g, look: g.look, mode: "in", wait: true, spot: "guest", x: DOOR.x, y: DOOR.y, dir: "up", alpha: 0, state: "idle", path: [], target: null, walk: 0, block: 0, tries: 0, ghost: 0, speed: 95, t: 0, rank: 2 + (g.seat % 3) }); },
       exit(g) { if (!visitors.some((v) => v.g === g)) { this.enter(g); Object.assign(visitors.at(-1), { mode: "out", due: list.some((m) => here(m) && !m.leaving) }); } },
@@ -457,7 +502,7 @@
       // how: "first"=最初の表示（その場にいる） "quick"=しばらく見ていなかった（ふわっと替わる） なし=入り口から歩く
       sync(placed, player, how) {
         const fresh = !list.length;
-        for (const m of list) if (!m.gone && !placed.some((p) => p.name === m.name)) { if (how) { if (m.show) endShow(m); m.gone = true; } else if (!m.leaving) leave(m); }
+        for (const m of list) if (!m.gone && !placed.some((p) => p.name === m.name)) { if (how) { if (m.show) endShow(m); m.tamb = null; m.gone = true; } else if (!m.leaving) leave(m); }
         placed.forEach((p, i) => {
           const home = { x: p.x, y: p.y, face: "down" }, m = list.find((o) => o.name === p.name && !o.gone);
           if (!m) {
@@ -489,7 +534,7 @@
       },
       // held: 話している・ご主人様が向かってきている相手。その間は立ち止まる
       update(dt, player, held, world = null) {
-        doorT -= dt; cast(dt, held, world); callTill(dt, held);
+        doorT -= dt; liveTick(dt, held, world); callTill(dt, held);
         for (let i = visitors.length - 1; i >= 0; i--) if (visitors[i] !== held) visit(visitors[i], dt, player, world);
         for (let i = list.length - 1; i >= 0; i--) {
           const m = list[i], ox = m.x, oy = m.y;
@@ -497,6 +542,7 @@
           if (m.noTill > 0) m.noTill -= dt;
           if (m.greet && (m === held || !this.canGreet(m))) { m.greet = null; m.hop = 0; }
           if (m.till) { till(m, dt, player, held, world); if (m === held) m.walk = 0; continue; }
+          if (m.show || m.tamb) { m.alpha = Math.min(1, m.alpha + dt * 2.5); m.show ? perform(m, dt, player, world, held) : tambourine(m, dt, player, world, held); if (m === held) m.walk = 0; continue; }
           if (m === held) { m.walk = 0; if (m.act === "drawing" && (m.t -= dt) <= 0) drawn(m, world); continue; }
           if (m.greet) {
             const q = m.greet, k = q.all - (q.t -= dt); m.walk = 0;
@@ -512,7 +558,6 @@
             continue;
           }
           if (m.alpha < 1) m.alpha = Math.min(1, m.alpha + dt * 2.5);
-          if (m.show) { perform(m, dt, player, world); continue; }
           if (m.leaving) {
             if (!m.bye) { m.bye = true; world?.event?.(m, "leave"); }
             if (seek(m, DOOR, dt, player, world, 130) || stuck(m, ox, oy, dt)) m.gone = true;
@@ -525,6 +570,7 @@
           }
           if (m.state === "walk") move(m, dt, player, world);
           else if ((m.t -= dt) <= 0) choose(m, player, world);
+          else if (this.live?.phase === "on") { if (!m.job) m.dir = this.toStage(m); }  // ライブ中は、みんなステージのほうを向く
           else if (!m.job && m.t > 2 && rnd() < dt * 0.08) m.dir = ["down", "down", "left", "right"][Math.floor(rnd() * 4)];
         }
       },
@@ -532,7 +578,7 @@
       actOf: (m) => (m.carry && m.carry !== "empty" ? "delivery" : m.act || (!m.toHome && m.spot === "entrance" && gap(m.x, m.y, m.home.x, m.home.y) < 3 ? "entrance" : "wander")),
       // ご主人様に押され続けたら、進む向きの横へよける
       nudge(m, player, dx, dy) {
-        if ((m.till && m.till.phase !== "go") || m.at || m.speed === HURRY || m.hold || m.wait || (m.show && m.show.phase !== "go")) return;
+        if ((m.till && m.till.phase !== "go") || m.at || m.speed === HURRY || m.hold || m.wait || (m.show && m.show.phase !== "go") || m.tamb?.phase === "play") return;
         const away = others(m, player); let best = -1e9, at = null;
         for (let r = 30; r <= 110; r += 20) for (let a = 0; a < 16; a++) {
           const x = m.x + Math.cos((a * Math.PI) / 8) * r, y = m.y + Math.sin((a * Math.PI) / 8) * r * 0.8;
@@ -588,7 +634,7 @@
         if (!count) { for (const g of list) if (!g.leave) go(g); next = now + span(rnd, 20, 40) * 1000; return; }
         const stay = list.filter((g) => !g.leave);
         if (walk.visitors.length >= 4) return;
-        const g = walk.visitors.filter((v) => v.due && !v.gone).length < 2 && stay.find((x) => !x.coming && !busy(x.seat) && (now >= x.until || stay.length > count));  // 会計待ちは2人まで。3人目は席で待つ
+        const g = !walk.hold?.() && walk.visitors.filter((v) => v.due && !v.gone).length < 2 && stay.find((x) => !x.coming && !busy(x.seat) && (now >= x.until || stay.length > count));  // 会計待ちは2人まで。3人目は席で待つ
         if (g) go(g);
         else if (stay.length < count && now >= next) { const n = add(now, false); if (n) { walk.enter(n); next = now + span(rnd, 12, 35) * 1000; } }
       },
@@ -610,7 +656,7 @@
   const ICON = 1.5, TEXT = 2.5, WAIT = 10, MAX = 2;
   const TEXTS = { serve: ["おいしくな〜れ♪", "萌え萌えきゅん♡", "ゆっくりしてね♪", "かんぱ〜い♪"], deliver: ["お待たせしました♪", "どうぞ〜♪"],
     arrive: ["お給仕がんばるよ♪"], leave: ["お先に失礼します♪"], draw: ["おいしくな〜れ♪", "なに描こうかな〜？", "お絵描きするね♪"], thanks: ["ありがと〜♪"], paid: ["いってらっしゃいませ♪"] };
-  const ICONS = { serve: ["heart", "chat", "sparkle"], deliver: ["sparkle", "heart"], wiped: ["sparkle"], clear: ["sparkle"], pay: ["coin"], draw: ["tomato", "pencil"], drawn: ["heart", "sparkle"] };
+  const ICONS = { serve: ["heart", "chat", "sparkle"], deliver: ["sparkle", "heart"], wiped: ["sparkle"], clear: ["sparkle"], pay: ["coin"], draw: ["tomato", "pencil"], drawn: ["heart", "sparkle"], live: ["note", "sparkle"] };
   function create(rnd = Math.random) {
     const list = [], pick = (a) => a[Math.floor(rnd() * a.length)]; let now = 0;
     return {
