@@ -260,6 +260,17 @@
     for (const [x, y] of [[5, 0], [5, 11], [0, 5], [11, 5]]) { p("#ffd86b", x, y, 2, 2); p("#fff", x, y, 1, 1); }
     outline(g, c); return c;
   }
+  // チェキのカメラ
+  let camCache = null;
+  function camera() {
+    if (camCache) return camCache;
+    const c = camCache = document.createElement("canvas"); c.width = 19; c.height = 15; const g = c.getContext("2d", { willReadFrequently: true });
+    const p = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x + 1, y + 1, w, h); };
+    p("#ffd3e4", 1, 2, 15, 11); p("#ffd3e4", 0, 4, 17, 8); p("#fff", 1, 2, 15, 2); p("#f28bb5", 0, 10, 17, 2);
+    p("#fff6c9", 2, 0, 4, 3); p("#5b4660", 11, 0, 3, 3);
+    p("#5b4660", 5, 4, 7, 7); p("#8fd0ff", 6, 5, 5, 5); p("#fff", 7, 6, 2, 2);
+    outline(g, c); return c;
+  }
   // エモートの小さな吹き出し（ドット絵）
   const ICONS = {
     heart: ["#e8437f", ".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."],
@@ -280,5 +291,5 @@
     rows.forEach((r, y) => [...r].forEach((v, x) => { if (v === "#") g.fillRect(x + 4, y + 3, 1, 1); }));
     return (emoteCache[kind] = c);
   }
-  root.CafeSprites = { tray, ketchup, tambourine, emote, guest, guestWalk, item, make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
+  root.CafeSprites = { tray, ketchup, tambourine, camera, emote, guest, guestWalk, item, make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
 })(globalThis);
