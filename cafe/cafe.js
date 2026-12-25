@@ -8,8 +8,8 @@ const CELL = 10, FOOT_W = 11, FOOT_H = 8, SPEED = 260, SCALE = 2.1;  // SCALE: �
 const MAID_RX = 30.6, MAID_RY = 18;  // 足元の当たり判定（ご主人様の足の大きさ込みの楕円）。縦横比は roster.js の RX:RY と同じにする
 const coarse = matchMedia("(pointer: coarse)");
 const GUIDE = () => document.body.classList.contains("touch")
-  ? "床やメイドのタップでも歩けます。2本指で拡大・縮小。お客さん・会計・ステージは演出です"
-  : "WASD・矢印キー・クリックで移動。Space / Enter で話す・調べる。ホイールで拡大・縮小。お客さん・会計・ステージは演出です";
+  ? "床やメイドのタップでも歩けます。2本指で拡大・縮小。お客さん・会計・ライブは演出です"
+  : "WASD・矢印キー・クリックで移動。Space / Enter で話す・調べる。ホイールで拡大・縮小。お客さん・会計・ライブは演出です";
 
 let map, bg, db, light, cam = { x: 0, y: 0, s: 1, to: 1, w: 0, h: 0, ox: 0, oy: 0, mode: "auto" };  // to: 目標の倍率, ox/oy: 見回し中のずれ
 let grid, gw, gh, casts = {};
@@ -168,7 +168,8 @@ function findPath(tx, ty, thru = false) {
 // ---------- 話す・調べる ----------
 const canTalk = (m) => !m.gone && !m.jump && !m.wait && !m.leaving && !(inTill(m) && m.till.phase !== "in");
 const inTill = (m) => !!m.till && m.till.phase !== "go";
-const reachOf = (t) => (t.show && t.show.phase !== "go" ? 150 : inTill(t) ? 130 : t.reach);  // ステージの上やレジの中の人には、手前から話しかけられる
+const reachOf = (t) => (onStage(t) ? 150 : inTill(t) ? 130 : t.reach);  // ステージの上やレジの中の人には、手前から話しかけられる
+const onStage = (m) => !!m.show && m.show.phase !== "go";
 const standOf = (t) => (t.kind === "board" ? t.stand : inTill(t) ? map.register.stand : [t.x, t.y]);
 const targets = () => [...maids.filter(canTalk), { kind: "board", x: map.board.x, y: map.board.y, stand: map.board.stand, reach: 85 }];
 function findNear() {
@@ -182,7 +183,7 @@ function findNear() {
 function interact(t) {
   if (!t) return;
   if (t.kind === "maid" && !canTalk(t)) return;
-  me.path = []; me.goal = null; stopInput();
+  me.path = []; me.goal = null; stopInput(); stopLook();
   const dx = t.x - me.x, dy = t.y - me.y;
   me.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
   t.kind === "board" ? openList() : say(t);
@@ -335,7 +336,7 @@ function zoomAt(z, px, py, qx = px, qy = py) {
   cam.s = cam.to = clampZoom(z); cam.mode = "free";
   const [fx, fy] = follow();
   const [x, y] = clampCam(wx - qx / cam.s, wy - qy / cam.s);
-  cam.x = x; cam.y = y; cam.ox = x - fx; cam.oy = y - fy;
+  cam.x = x; cam.y = y; cam.ox = x - fx; cam.oy = y - fy; lookBack = false;
 }
 function setZoom(z, mode = "free") { cam.to = clampZoom(z); cam.mode = mode; if (reduceMotion.matches) cam.s = cam.to; }
 cv.addEventListener("wheel", (e) => {
@@ -349,6 +350,7 @@ $("talk-next").onclick = () => talking && say(talking);
 $("talk-close").onclick = closeTalk;
 $("open-list").onclick = openList;
 $("list-close").onclick = closeList;
+$("look").onclick = () => { if (look) stopLook(); else { look = true; lookBack = false; me.path = []; me.goal = null; } cv.focus({ preventScroll: true }); };
 
 // ---------- 更新 ----------
 function step(dt) {
@@ -388,6 +390,7 @@ function step(dt) {
       if (me.push > 0.55) { me.push = 0; me.ghost = 0.6; }  // それでも進めないときは、すり抜ける（家具は抜けない）
     }
   } else me.push = 0;
+  if (v || me.path.length) stopLook();
   if (dx || dy) me.dir = CafeControls.facing(dx, dy, me.dir);
   const moved = Math.hypot(me.x - ox, me.y - oy) > 0.05;
   me.walk = moved ? me.walk + dt * rate : 0;
@@ -398,7 +401,7 @@ function step(dt) {
 
 // ---------- 描画 ----------
 function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const dpr = Math.min(devicePixelRatio || 1, quality > 3 ? 1 : quality > 2 ? 1.5 : 2);
   cam.w = innerWidth; cam.h = innerHeight;
   cv.width = Math.round(cam.w * dpr); cv.height = Math.round(cam.h * dpr);
   cam.dpr = dpr;
@@ -434,6 +437,11 @@ function drawMaid(m, dir, stepNo, bob) {
   if (dir === "up") tray();
   drawChar(m, dir, stepNo, bob);
   if (dir !== "up") tray();
+  if (m.tamb?.phase === "play") {  // タンバリン。顔の横で、リズムに合わせて振る
+    const s = reduceMotion.matches ? 0 : m.tamb.t * 10, k = SCALE * 0.9;
+    g.save(); g.translate(m.x + (side || 1) * 25, m.y - 56 + bob + Math.sin(s) * 3); g.rotate(Math.sin(s) * 0.35); g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1;
+    g.drawImage(CafeSprites.tambourine(), -7.5 * k, -7.5 * k, 15 * k, 15 * k); g.restore(); g.imageSmoothingEnabled = smoothBg();
+  }
 }
 const painting = (m) => m.act === "drawing" && m.job && !m.job.done && m.state === "idle";
 // お絵描き：ボトルの口をオムライスの上で動かし、ケチャップを少しずつ出す
@@ -477,7 +485,7 @@ function drawGuest(u, t) {
   const s = map.seats[u.seat], w = CafeSprites.W * SCALE, h = CafeSprites.H * SCALE, c = (t / 1000 + u.phase) % 19;
   const frame = reduceMotion.matches ? 0 : u.item === "drink" && c > 14 && c < 16.5 ? 2 : c % 4.3 < 0.14 ? 1 : 0;
   g.globalAlpha = u.alpha; g.imageSmoothingEnabled = SCALE * cam.s * cam.dpr < 1;
-  g.drawImage(CafeSprites.guest(u.look, s.dir, frame), s.x - w / 2, s.y - 118, w, h);
+  g.drawImage(CafeSprites.guest(u.look, s.dir, frame, showK > 0.3 ? turnOf(s) : ""), s.x - w / 2, s.y - 118, w, h);
   g.imageSmoothingEnabled = smoothBg(); g.globalAlpha = 1;
 }
 // 机の上で、料理を置く位置（絵の左上）。オムライスは、描きやすいように少し手前
@@ -493,32 +501,58 @@ function drawItem(u, t) {
   g.drawImage(CafeSprites.item(u.item === "omurice" && u.art ? `omurice_${u.art}` : u.item), x, y - (u.pop && !reduceMotion.matches ? Math.sin(u.pop * Math.PI) * 10 : 0), 18 * k, 16 * k);
   g.imageSmoothingEnabled = smoothBg(); g.globalAlpha = 1;
 }
-// ステージの演出：スポットライト、音符、お客さんのペンライト
-function drawShow(t) {
-  const m = staff.star, p = m?.show?.phase; if (p !== "sing" && p !== "bow") return;
-  const { x: sx, y: sy, sign } = map.stage, s = reduceMotion.matches ? 0 : t / 1000, a = p === "bow" ? Math.max(0, 1 - m.show.t / 2.5) : Math.min(1, m.show.t);
-  g.save(); g.globalCompositeOperation = "lighter";
-  for (const [ox, col] of [[-150, "255,150,205"], [150, "150,205,255"]]) {
-    const q = g.createLinearGradient(sx + ox, sy - 330, m.x, sy);
-    q.addColorStop(0, `rgba(${col},0)`); q.addColorStop(0.4, `rgba(${col},${0.2 * a})`); q.addColorStop(1, `rgba(${col},${0.1 * a})`);
-    g.fillStyle = q; g.beginPath(); g.moveTo(sx + ox - 8, sy - 330); g.lineTo(sx + ox + 8, sy - 330); g.lineTo(m.x + 62, sy); g.lineTo(m.x - 62, sy); g.fill();
-    g.fillStyle = `rgba(${col},${0.16 * a})`; g.beginPath(); g.ellipse(m.x, sy, 66, 18, 0, 0, 7); g.fill();
+// ---------- ライブ ----------
+let showK = 0, look = false, lookBack = false, bannerT = 0, wasOn = false, lookShown = null;  // showK: ライブ照明の強さ 0〜1
+let quality = 0, slow = 0, slowT = 0, before = 0, settled = false;  // 描画が重いとき、段階的に軽くする
+function stopLook() { if (look) { look = false; lookBack = true; } }
+const turnOf = (s) => { const d = map.stage.x - s.x; return Math.abs(d) < 60 ? "" : d > 0 ? "right" : "left"; };
+function updateShow(dt, real) {
+  const L = staff.live, on = L?.phase === "on" && !closed;
+  showK = Math.max(0, Math.min(1, showK + (on ? dt / 0.8 : -dt / 1)));
+  if (on && !wasOn) { bannerT = 2; $("banner").textContent = "♪ ライブスタート！"; }
+  wasOn = on;
+  $("banner").classList.toggle("on", bannerT > 0); bannerT = Math.max(0, bannerT - dt);
+  // カメラは勝手に動かさない。ステージが画面の外にあるときだけ、見に行くボタンを出す
+  const { x, y } = map.stage, vw = cam.w / cam.s, vh = cam.h / cam.s;
+  if (look && !on) stopLook();
+  const seen = x - 110 > cam.x && x + 110 < cam.x + vw && y - 120 > cam.y && y + 30 < cam.y + vh, want = !on || talking ? "" : look ? "もどる" : seen ? "" : "ステージを見る";
+  if (want !== lookShown) { lookShown = want; $("look").hidden = !want; if (want) $("look").textContent = want; }
+  if (look) {
+    const [fx, fy] = follow(), [tx, ty] = clampCam(x - vw / 2, y - 40 - vh / 2), k = reduceMotion.matches ? 1 : 1 - Math.exp(-dt * 5);
+    cam.ox += (tx - fx - cam.ox) * k; cam.oy += (ty - fy - cam.oy) * k;
+  } else if (lookBack) {
+    const k = reduceMotion.matches ? 0 : Math.exp(-dt * 7); cam.ox *= k; cam.oy *= k;
+    if (Math.hypot(cam.ox, cam.oy) < 1) { cam.ox = cam.oy = 0; lookBack = false; }
   }
+  // 1コマ24ミリ秒を超える状態が2秒続いたら1段軽くする。軽くしても速くならないとき（省電力の30コマ制限など）は元に戻す
+  if (!showK || settled || !(real > 0 && real < 0.25)) return;
+  slow = slow ? slow * 0.95 + real * 0.05 : real; if ((slowT += real) < 2) return;
+  slowT = 0;
+  if (before && slow > before * 0.92) { quality--; before = 0; settled = true; resize(); }
+  else if (slow > 0.024 && quality < 4) { before = slow; quality++; resize(); }
+  else before = 0;
+}
+// カラーライト、音符、お客さんのペンライト
+function drawShow(t) {
+  if (!showK) return;
+  const { x: sx, y: sy, sign } = map.stage, s = reduceMotion.matches ? 0 : t / 1000, a = showK;
+  CafeLight.beams(g, light, map.stage, a, t, { still: reduceMotion.matches, few: quality > 0 });
+  g.save(); g.globalCompositeOperation = "lighter";
   const cols = ["255,120,180", "120,200,255", "255,220,110", "170,140,255"];
   for (const u of guests.list) {  // 着席しているお客さんが、ペンライトをゆっくり振る
     if (u.alpha < 0.9 || u.leave) continue;
-    const q = map.seats[u.seat], d = q.dir === "left" ? -1 : 1, r = d * 0.25 + Math.sin(s * 3 + u.seat) * 0.35, x = q.x + d * 17, y = q.y - 56, ex = x + Math.sin(r) * 34, ey = y - Math.cos(r) * 34, c = cols[u.look % 4];
+    const q = map.seats[u.seat], d = (turnOf(q) || q.dir) === "left" ? -1 : 1, r = d * 0.25 + Math.sin(s * 3 + u.seat) * 0.35, x = q.x + d * 17, y = q.y - 56, ex = x + Math.sin(r) * 34, ey = y - Math.cos(r) * 34, c = cols[u.look % 4];
     g.lineCap = "round"; g.strokeStyle = `rgba(${c},${0.3 * a})`; g.lineWidth = 13; g.beginPath(); g.moveTo(x + (ex - x) * 0.3, y + (ey - y) * 0.3); g.lineTo(ex, ey); g.stroke();
     g.globalCompositeOperation = "source-over"; g.strokeStyle = `rgba(${c},${a})`; g.lineWidth = 5; g.stroke(); g.strokeStyle = `rgba(255,255,255,${0.8 * a})`; g.lineWidth = 2; g.stroke(); g.globalCompositeOperation = "lighter";
   }
   g.globalCompositeOperation = "source-over";
-  if (p === "sing") for (let i = 0; i < 4; i++) {  // 音符（ドット絵）
-    const k = (s / 3.2 + i / 4) % 1, x = Math.round(sx + [-120, 95, -75, 140][i] + Math.sin(k * 6 + i) * 10), y = Math.round(sy - 40 - k * 95);
+  for (let i = 0; i < 4; i++) {  // 音符（ドット絵）
+    const k = (s / 3.2 + i / 4) % 1, x = Math.round(sx + [-150, 110, -20, 165][i] + Math.sin(k * 6 + i) * 10), y = Math.round(sy - 50 - k * 95);
     g.globalAlpha = a * Math.min(1, k * 5, (1 - k) * 3);
     for (const [col, o] of [["#3a2638", 2], [["#ff8fc0", "#8fd0ff", "#ffd86b", "#c3a8ff"][i], 0]]) { g.fillStyle = col; g.fillRect(x - o, y - o, 8 + o * 2, 6 + o * 2); g.fillRect(x + 6 - o, y - 16 - o, 3 + o * 2, 18 + o * 2); g.fillRect(x + 6 - o, y - 16 - o, 10 + o * 2, 4 + o * 2); }
   }
   g.restore();
-  g.globalAlpha = a; label("♪ ステージ演出中", ...sign, { size: 11, bg: "#fff4d6", ink: "#8a4b12" }); g.globalAlpha = 1;
+  g.globalAlpha = a; label("♪ ライブ中（演出）", ...sign, { size: 11, bg: "#fff4d6", ink: "#8a4b12" }); g.globalAlpha = 1;
 }
 function drawBoard() {
   const { x, y } = map.board;
@@ -568,7 +602,7 @@ function draw(t) {
     g.globalAlpha = under ? 0.45 : 1; copyBg(r); g.globalAlpha = 1;
   }
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "low";
-  CafeLight.paint(g, light, map.size, CafeLight.nightness(clock()), t, { closed, still: reduceMotion.matches });
+  CafeLight.paint(g, light, map.size, CafeLight.nightness(clock()), t, { closed, still: reduceMotion.matches, live: showK, plain: quality > 1 });
   drawShow(t);
   const far = overview();  // 全体表示では名札が重なるので、♡の人だけ残す
   for (const m of maids) if (m.alpha > 0.5 && (!far || m.fav || m === near)) label(m.fav ? `♥ ${m.name}` : m.name, m.x, m.y - 108, m.fav ? { bg: "#ffe1ee", ink: "#b81f60" } : {});
@@ -596,11 +630,12 @@ function updateAct() {  // 近くに相手がいるときだけ、ボタンを�
   $("act").textContent = kind === "board" ? "しらべる" : kind ? "はなす" : "";
   $("act").classList.toggle("ready", !!kind); $("act").setAttribute("aria-label", kind === "board" ? "しらべる" : kind ? "はなす" : "近くに話せる相手がいません");
 }
-let prev = 0;
+let prev = 0, lastT = 0;
 function loop(t) {
   const dt = Math.min(0.05, (t - prev) / 1000 || 0); prev = t;
   if (!listOpen) {
     if (cam.s !== cam.to) cam.s = Math.abs(cam.to / cam.s - 1) < 0.004 ? cam.to : cam.s * Math.pow(cam.to / cam.s, 1 - Math.exp(-dt * 12));
+    updateShow(dt, (t - lastT) / 1000); lastT = t;
     if (talking) { const k = Math.exp(-dt * 6); cam.ox *= k; cam.oy *= k; }
     if ((holdT -= dt) <= 0 && me.goal?.kind === "maid") me.goal = null;
     step(dt); staff.update(dt, me, talking || (me.goal?.kind === "maid" ? me.goal : null), guests); guests.update(dt); emotes.update(dt); hello(dt);
@@ -643,7 +678,7 @@ async function getJSON(u) {
     bg = cleanBackground(img); light = CafeLight.build(map, bg);
     [me.x, me.y] = map.spawn; me.sprite = CafeSprites.make(CafeSprites.master);
     staff = CafeStaff.create(map); guests = CafeGuests.create(map.seats); emotes = CafeEmotes.create(); welcome = CafeWelcome.create(db.welcome, staff, emotes);
-    guests.arrive = (v) => { if (!talking && !overview()) welcome.guest(v, seenOnScreen); };
+    guests.arrive = (v) => { if (!talking && staff.live?.phase !== "on" && !overview()) welcome.guest(v, seenOnScreen); };
     if (Q.has("tidy")) staff.nextTidy = 6;  // ?tidy でレジの整理をすぐに試す
     if (Q.has("stage")) staff.nextShow = 6;  // ?stage でステージの演出をすぐに試す
     guests.event = (m, kind) => { if (!talking && !overview() && seenOnScreen(m)) emotes.add(m, kind); };
@@ -656,7 +691,7 @@ async function getJSON(u) {
     applyTouch(); try { $("stick-hint").hidden = !!localStorage.getItem("stickUsed"); } catch {}
     $("loading").hidden = true; hailT = db.welcome.startDelay;
     cv.focus({ preventScroll: true });
-    if (DEBUG) window.cafe = { me, get maids() { return maids; }, map, cam, free, findPath, step, staff, guests, emotes, welcome, goTo, get talking() { return talking; }, get stick() { return stick; }, get casts() { return casts; }, get near() { return near; }, get grid() { return grid; }, gw: () => gw };
+    if (DEBUG) window.cafe = { me, get maids() { return maids; }, map, cam, free, findPath, step, staff, guests, emotes, welcome, goTo, get talking() { return talking; }, get stick() { return stick; }, get casts() { return casts; }, get near() { return near; }, get showK() { return showK; }, get quality() { return quality; }, get look() { return look; }, get grid() { return grid; }, gw: () => gw };
     requestAnimationFrame(loop);
   } catch (err) { $("loading").textContent = `店内を開けませんでした（${err.message}）`; }
 })();
