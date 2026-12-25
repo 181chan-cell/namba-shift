@@ -8,8 +8,8 @@ const CELL = 10, FOOT_W = 11, FOOT_H = 8, SPEED = 260, SCALE = 2.1;  // SCALE: �
 const MAID_RX = 30.6, MAID_RY = 18;  // 足元の当たり判定（ご主人様の足の大きさ込みの楕円）。縦横比は roster.js の RX:RY と同じにする
 const coarse = matchMedia("(pointer: coarse)");
 const GUIDE = () => document.body.classList.contains("touch")
-  ? "床やメイドのタップでも歩けます。2本指で拡大・縮小。お客さんとステージは演出です"
-  : "WASD・矢印キー・クリックで移動。Space / Enter で話す・調べる。ホイールで拡大・縮小。お客さんとステージは演出です";
+  ? "床やメイドのタップでも歩けます。2本指で拡大・縮小。お客さん・会計・ステージは演出です"
+  : "WASD・矢印キー・クリックで移動。Space / Enter で話す・調べる。ホイールで拡大・縮小。お客さん・会計・ステージは演出です";
 
 let map, bg, db, light, cam = { x: 0, y: 0, s: 1, to: 1, w: 0, h: 0, ox: 0, oy: 0, mode: "auto" };  // to: 目標の倍率, ox/oy: 見回し中のずれ
 let grid, gw, gh, casts = {};
@@ -85,11 +85,12 @@ async function loadShifts() {
 // ---------- 当たり判定と経路 ----------
 const inRect = (x, y, [rx, ry, w, h]) => x >= rx && x <= rx + w && y >= ry && y <= ry + h;
 const pointFree = (x, y) => map.walk.some((r) => inRect(x, y, r)) && !map.solid.some((r) => inRect(x, y, r));
-const maidAt = (x, y) => {  // 歩いているお客さんも含む
+const personAt = (x, y) => {  // 歩いているお客さんも含む
   for (const l of [maids, staff.visitors]) for (const o of l) { if (o.alpha <= 0.5 || o.wait) continue; const a = staff.body(o); if (((x - a.x) / MAID_RX) ** 2 + ((y - a.y) / MAID_RY) ** 2 < 1) return { x: a.x, y: a.y, rx: MAID_RX, ry: MAID_RY }; }
 };
 const still = (x, y) => [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]].every(([a, b]) => pointFree(x + a * FOOT_W, y + b * FOOT_H));  // 家具だけの判定
-const free = (x, y) => !maidAt(x, y) && still(x, y);
+const free = (x, y) => (me.ghost || !personAt(x, y)) && still(x, y);
+const wallOf = (x, y) => (me.ghost ? null : personAt(x, y));  // すり抜け中は、人には当たらない
 function buildGrid() {
   gw = Math.ceil(map.size[0] / CELL); gh = Math.ceil(map.size[1] / CELL);
   grid = new Uint8Array(gw * gh);
@@ -99,24 +100,26 @@ function nearestFree(x, y) {
   let best = Infinity, out = map.spawn;
   for (let k = 0; k < grid.length; k++) if (grid[k]) {
     const cx = (k % gw) * CELL, cy = ((k / gw) | 0) * CELL, d = Math.hypot(cx - x, cy - y);
-    if (d < best && !maidAt(cx, cy)) { best = d; out = [cx, cy]; }
+    if (d < best && !personAt(cx, cy)) { best = d; out = [cx, cy]; }
   }
   return out;
 }
-function lineFree(a, b) {
-  const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 5);
-  for (let i = 0; i <= n; i++) if (!free(a[0] + ((b[0] - a[0]) * i) / (n || 1), a[1] + ((b[1] - a[1]) * i) / (n || 1))) return false;
-  return true;
-}
 // 幅優先で行ける場所を調べ、目的地（行けないなら一番近い場所）までの道を返す
-function findPath(tx, ty) {
+// thru: 人をすり抜けてよいとして調べる
+function findPath(tx, ty, thru = false) {
+  const maidAt = thru ? () => null : personAt, free = (x, y) => !maidAt(x, y) && still(x, y);
+  const lineFree = (a, b) => {
+    const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 5);
+    for (let i = 0; i <= n; i++) if (!free(a[0] + ((b[0] - a[0]) * i) / (n || 1), a[1] + ((b[1] - a[1]) * i) / (n || 1))) return false;
+    return true;
+  };
   let s = -1, best = Infinity;
   const ci = Math.round(me.x / CELL), cj = Math.round(me.y / CELL);
   for (let j = cj - 2; j <= cj + 2; j++) for (let i = ci - 2; i <= ci + 2; i++) {
     const d = Math.hypot(i * CELL - me.x, j * CELL - me.y);
     if (grid[j * gw + i] && !maidAt(i * CELL, j * CELL) && d < best) { best = d; s = j * gw + i; }
   }
-  if (s < 0) return [];
+  if (s < 0) return thru ? [] : findPath(tx, ty, true);
   const prev = new Int32Array(gw * gh).fill(-1), q = [s];
   prev[s] = s; let goal = s; best = Infinity;
   for (let k = 0; k < q.length; k++) {
@@ -129,6 +132,8 @@ function findPath(tx, ty) {
       prev[n] = c; q.push(n);
     }
   }
+  // 人にふさがれて、行けるはずの場所に届かないときは、すり抜ける道にする
+  if (!thru && best > 45) { const way = findPath(tx, ty, true), end = way.at(-1); if (end && Math.hypot(end[0] - tx, end[1] - ty) < best - 30) return way; }
   const raw = [];
   for (let c = goal; c !== s; c = prev[c]) raw.unshift([(c % gw) * CELL, ((c / gw) | 0) * CELL]);
   // まっすぐ行ける所はつなげて、カクカクしないようにする
@@ -142,8 +147,10 @@ function findPath(tx, ty) {
 }
 
 // ---------- 話す・調べる ----------
-const canTalk = (m) => !m.gone && !m.jump && !m.wait && !m.leaving;
-const reachOf = (t) => (t.show && t.show.phase !== "go" ? 150 : t.reach);  // ステージの上の人には、下から話しかけられる
+const canTalk = (m) => !m.gone && !m.jump && !m.wait && !m.leaving && !(inTill(m) && m.till.phase !== "in");
+const inTill = (m) => !!m.till && m.till.phase !== "go";
+const reachOf = (t) => (t.show && t.show.phase !== "go" ? 150 : inTill(t) ? 130 : t.reach);  // ステージの上やレジの中の人には、手前から話しかけられる
+const standOf = (t) => (t.kind === "board" ? t.stand : inTill(t) ? map.register.stand : [t.x, t.y]);
 const targets = () => [...maids.filter(canTalk), { kind: "board", x: map.board.x, y: map.board.y, stand: map.board.stand, reach: 85 }];
 function findNear() {
   let hit = null, best = Infinity;
@@ -292,7 +299,7 @@ function tap(px, py) {
   } else { me.path = findPath(x, y); me.goal = null; me.stuck = me.tries = 0; }
 }
 // 相手のそばまで歩く。メイドは、着くまで（最長12秒）その場で待ってくれる
-function goTo(t) { me.path = t.spot === "register" || t.kind === "board" ? findPath(...t.stand) : findPath(t.x, t.y); me.goal = t; me.stuck = me.tries = 0; holdT = 12; }
+function goTo(t) { me.path = findPath(...standOf(t)); me.goal = t; me.stuck = me.tries = 0; holdT = 12; }
 // スティックを押したままでも反応するように、押した瞬間に実行する
 $("act").addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
 $("act").addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button) return; e.preventDefault(); if (near && !talking && !listOpen) interact(near); });
@@ -328,23 +335,27 @@ $("list-close").onclick = closeList;
 function step(dt) {
   if (talking || listOpen) { me.walk = 0; return; }
   let dx = (keys.has("right") ? 1 : 0) - (keys.has("left") ? 1 : 0), dy = (keys.has("down") ? 1 : 0) - (keys.has("up") ? 1 : 0);
+  // すり抜けは、重なりが解けるまで続ける。相手のほうから重なってきたときも、動けなくならないようにする
+  if (me.ghost) me.ghost = Math.max(0, me.ghost - dt);
+  if (!me.ghost && personAt(me.x, me.y)) me.ghost = 0.05;
   let dist = SPEED * dt, rate = 1;
   const ox = me.x, oy = me.y;
   const v = stick?.on ? CafeControls.stickVector(stick.x - stick.bx, stick.y - stick.by) : dx || dy ? { x: dx / Math.hypot(dx, dy), y: dy / Math.hypot(dx, dy), rate: 1 } : null;
   if (v) {
     dx = v.x; dy = v.y; rate = v.rate;
-    CafeControls.slide(me, dx, dy, dist * rate, free, maidAt);
+    CafeControls.slide(me, dx, dy, dist * rate, free, wallOf);
   } else for (let i = 0; i < 4 && me.path.length && dist > 0; i++) {
     const [tx, ty] = me.path[0], d = Math.hypot(tx - me.x, ty - me.y);
     dx = tx - ox; dy = ty - oy;
     if (d < 0.5) { me.path.shift(); continue; }
     const px = me.x, py = me.y, go = Math.min(d, dist);
-    CafeControls.slide(me, (tx - px) / d, (ty - py) / d, go, free, maidAt); dist -= go;
+    CafeControls.slide(me, (tx - px) / d, (ty - py) / d, go, free, wallOf); dist -= go;
     if (Math.hypot(tx - me.x, ty - me.y) < 3) me.path.shift();
     else if (Math.hypot(me.x - px, me.y - py) < go * 0.3) {  // 歩いているメイドに道をふさがれたら、少し待って道を選び直す
       if ((me.stuck += dt) > 0.3) {
         me.stuck = 0; const end = me.path.at(-1);
-        me.path = ++me.tries > 4 ? [] : me.goal ? findPath(...(me.goal.spot === "register" || me.goal.kind === "board" ? me.goal.stand : [me.goal.x, me.goal.y])) : findPath(...end);
+        if (++me.tries > 1 && personAt(me.x + ((tx - me.x) / d) * 8, me.y + ((ty - me.y) / d) * 8)) me.ghost = 0.6;  // 待っても空かなければ、すり抜ける
+        else me.path = me.tries > 6 ? [] : me.goal ? findPath(...standOf(me.goal)) : findPath(...end);
       }
       break;
     } else me.stuck = 0;
@@ -352,7 +363,11 @@ function step(dt) {
   // スティックや矢印キーでメイドを押し続けたら、よけてもらう
   if (v && Math.hypot(me.x - ox, me.y - oy) < dist * rate * 0.3) {
     const m = [...maids, ...staff.visitors].find((a) => !a.gone && !a.wait && Math.hypot((me.x + dx * 8 - a.x) / MAID_RX, (me.y + dy * 8 - a.y) / MAID_RY) < 1.15);
-    if (m && (me.push = (me.push || 0) + dt) > 0.35) { me.push = 0; staff.nudge(m, me, dx, dy); }
+    if (m) {
+      const was = me.push || 0; me.push = was + dt;
+      if (was < 0.3 && me.push >= 0.3) staff.nudge(m, me, dx, dy);
+      if (me.push > 0.55) { me.push = 0; me.ghost = 0.6; }  // それでも進めないときは、すり抜ける（家具は抜けない）
+    }
   } else me.push = 0;
   if (dx || dy) me.dir = CafeControls.facing(dx, dy, me.dir);
   const moved = Math.hypot(me.x - ox, me.y - oy) > 0.05;
@@ -423,7 +438,7 @@ function drawItem(u, t) {
   const s = map.seats[u.seat], [x, y, w] = s.table, c = (t / 1000 + u.phase) % 19, k = 2;
   if (u.item === "drink" && c > 14 && c < 16.5 && !reduceMotion.matches) return;  // 飲んでいる間は手元にある
   g.globalAlpha = u.alpha; g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1;
-  g.drawImage(CafeSprites.item(u.item), s.dir === "right" ? x + 6 : x + w - 42, y + 8 - (u.pop && !reduceMotion.matches ? Math.sin(u.pop * Math.PI) * 10 : 0), 18 * k, 16 * k);
+  g.drawImage(CafeSprites.item(u.item), s.dir === "right" ? x + 6 : s.dir === "down" ? x + w / 2 - 18 : x + w - 42, y + (s.dir === "down" ? 16 : 8) - (u.pop && !reduceMotion.matches ? Math.sin(u.pop * Math.PI) * 10 : 0), 18 * k, 16 * k);
   g.imageSmoothingEnabled = smoothBg(); g.globalAlpha = 1;
 }
 // ステージの演出：スポットライト、音符、お客さんのペンライト
@@ -440,7 +455,7 @@ function drawShow(t) {
   const cols = ["255,120,180", "120,200,255", "255,220,110", "170,140,255"];
   for (const u of guests.list) {  // 着席しているお客さんが、ペンライトをゆっくり振る
     if (u.alpha < 0.9 || u.leave) continue;
-    const q = map.seats[u.seat], d = q.dir === "left" ? -1 : 1, r = d * 0.25 + Math.sin(s * 3 + u.seat) * 0.35, x = q.x + d * 17, y = q.y - 56, ex = x + Math.sin(r) * 34, ey = y - Math.cos(r) * 34, c = cols[u.look];
+    const q = map.seats[u.seat], d = q.dir === "left" ? -1 : 1, r = d * 0.25 + Math.sin(s * 3 + u.seat) * 0.35, x = q.x + d * 17, y = q.y - 56, ex = x + Math.sin(r) * 34, ey = y - Math.cos(r) * 34, c = cols[u.look % 4];
     g.lineCap = "round"; g.strokeStyle = `rgba(${c},${0.3 * a})`; g.lineWidth = 13; g.beginPath(); g.moveTo(x + (ex - x) * 0.3, y + (ey - y) * 0.3); g.lineTo(ex, ey); g.stroke();
     g.globalCompositeOperation = "source-over"; g.strokeStyle = `rgba(${c},${a})`; g.lineWidth = 5; g.stroke(); g.strokeStyle = `rgba(255,255,255,${0.8 * a})`; g.lineWidth = 2; g.stroke(); g.globalCompositeOperation = "lighter";
   }
@@ -460,6 +475,7 @@ function drawBoard() {
   g.fillStyle = "#ff79ae"; g.fillRect(x - 39, y - 73, 78, 11);
   for (let i = 0; i < 3; i++) { g.fillStyle = "#d9c7d0"; g.fillRect(x - 34, y - 56 + i * 10, 14, 5); g.fillStyle = i % 2 ? "#8b74f0" : "#ff9a5c"; g.fillRect(x - 16 + i * 6, y - 56 + i * 10, 34, 5); }
 }
+const topOf = (s) => s.top ?? s.table[1] + s.table[3] + 0.1;  // 机の上の小物を描く順番
 const overview = () => cam.s < 0.4 || cam.mode === "fit";
 const smoothBg = () => cam.s * cam.dpr < 1.5;  // 背景は、大きく見せるときだけくっきり
 const copyBg = ([x, y, w, h]) => g.drawImage(bg, x, y, w, h, x, y, w, h);
@@ -487,8 +503,8 @@ function draw(t) {
     { y: me.y, f: () => drawChar(me, me.dir, me.walk ? 1 + (Math.floor(me.walk * 8) % 2) : 0, 0) },
     ...maids.map((m, i) => ({ y: m.y, f: () => drawMaid(m, talking === m || (near === m && !m.walk) || me.goal === m ? face(m) : m.dir, m.walk ? 1 + (Math.floor(m.walk * 9) % 2) : 0, m.hop && !reduceMotion.matches ? -m.hop : m.walk ? 0 : i % 2 ? breathe : -breathe) })),
     ...staff.visitors.filter((v) => !v.wait).map((v) => ({ y: v.y + 0.5, f: () => { v.sprite ??= CafeSprites.guestWalk[v.look]; drawChar(v, v.dir, v.walk ? 1 + (Math.floor(v.walk * 9) % 2) : 0, 0); } })),
-    ...guests.list.flatMap((u) => { const s = map.seats[u.seat]; return [{ y: s.y + 0.6, f: () => drawGuest(u, t) }, { y: s.table[1] + s.table[3] + 0.1, f: () => drawItem(u, t) }]; }),
-    ...guests.dirty.map((d) => { const s = map.seats[d.seat]; return { y: s.table[1] + s.table[3] + 0.1, f: () => drawItem({ seat: d.seat, item: "empty", alpha: 1, phase: 0 }, t) }; }),
+    ...guests.list.flatMap((u) => { const s = map.seats[u.seat]; return [{ y: s.y + 0.6, f: () => drawGuest(u, t) }, { y: topOf(s), f: () => drawItem(u, t) }]; }),
+    ...guests.dirty.map((d) => { const s = map.seats[d.seat]; return { y: topOf(s), f: () => drawItem({ seat: d.seat, item: "empty", alpha: 1, phase: 0 }, t) }; }),
     { y: map.board.y, f: drawBoard },
     ...map.front.map((r) => ({ y: r[4] ?? r[1] + r[3], f: () => copyBg(r) })),
   ].sort((a, b) => a.y - b.y);
@@ -574,6 +590,7 @@ async function getJSON(u) {
     bg = cleanBackground(img); light = CafeLight.build(map, bg);
     [me.x, me.y] = map.spawn; me.sprite = CafeSprites.make(CafeSprites.master);
     staff = CafeStaff.create(map); guests = CafeGuests.create(map.seats); emotes = CafeEmotes.create();
+    if (Q.has("tidy")) staff.nextTidy = 6;  // ?tidy でレジの整理をすぐに試す
     if (Q.has("stage")) staff.nextShow = 6;  // ?stage でステージの演出をすぐに試す
     guests.event = (m, kind) => { if (!talking && !overview() && seenOnScreen(m)) emotes.add(m, kind); };
     buildGrid(); syncRoster(); resize(); syncGuests();
