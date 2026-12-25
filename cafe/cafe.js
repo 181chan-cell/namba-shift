@@ -437,27 +437,28 @@ function drawMaid(m, dir, stepNo, bob) {
   if (dir === "up") tray();
   drawChar(m, dir, stepNo, bob);
   if (dir !== "up") tray();
-  if (m.tamb?.photo) {  // カメラ係。頭の上にかまえて撮る
+  if (m.tamb?.photo) {  // カメラ係。胸の高さの横に、小さなカメラだけを出す（手は描かない）
     if (m.tamb.phase !== "play") return;
-    const k = SCALE * 0.95, x = m.x + 4, y = m.y - 114 + bob;
-    g.lineCap = "round"; for (const [w, c] of [[11, "#3a2638"], [7, "#f8dccb"]]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(m.x - 22, m.y - 50); g.lineTo(x - 17, y + 8); g.moveTo(m.x + 22, m.y - 50); g.lineTo(x + 17, y + 8); g.stroke(); }
-    g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1; g.drawImage(CafeSprites.camera(), x - 9.5 * k, y - 9 * k, 19 * k, 15 * k); g.imageSmoothingEnabled = smoothBg();
+    const k = SCALE * 0.8, x = m.x + 25, y = m.y - 46 + bob;
+    g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1; g.drawImage(CafeSprites.camera(), x - 9.5 * k, y - 7.5 * k, 19 * k, 15 * k); g.imageSmoothingEnabled = smoothBg();
   } else if (m.tamb?.phase === "play") {  // タンバリン。顔の横で、リズムに合わせて振る
     const s = reduceMotion.matches ? 0 : m.tamb.t * 10, k = SCALE * 0.9;
     g.save(); g.translate(m.x + (side || 1) * 25, m.y - 56 + bob + Math.sin(s) * 3); g.rotate(Math.sin(s) * 0.35); g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1;
     g.drawImage(CafeSprites.tambourine(), -7.5 * k, -7.5 * k, 15 * k, 15 * k); g.restore(); g.imageSmoothingEnabled = smoothBg();
   }
 }
+// お絵描き中は、立ち姿のまま左右に軽く揺れる
+function swayed(m, f) {
+  if (!painting(m) || reduceMotion.matches) return f();
+  const s = Math.sin(m.t * 4.5); g.save(); g.translate(Math.round(s * 2.5), -Math.round(Math.abs(s) * 2)); f(); g.restore();
+}
 const painting = (m) => m.act === "drawing" && m.job && !m.job.done && m.state === "idle";
-// お絵描き：ボトルの口をオムライスの上で動かし、ケチャップを少しずつ出す
+// お絵描き：手は描かず、オムライスの上で小さなケチャップボトルだけを動かす
 function drawKetchup(m) {
-  const q = map.seats[m.job.seat], wall = q.dir === "down", { x, y } = platePos(q, "omurice"), s = reduceMotion.matches ? 0 : m.t * 5, side = wall ? 1 : Math.sign(x + 18 - m.x) || 1;
-  const tx = x + 18 + Math.cos(s) * 7, ty = y + 12 + Math.sin(s * 2) * 3;  // 口の先
-  const a = wall ? 2.2 : side * 0.75, hx = tx - Math.sin(a) * 26, hy = ty + Math.cos(a) * 26, sx = m.x + side * 15, sy = m.y - 50;
-  g.lineCap = "round"; g.strokeStyle = "#3a2638"; g.lineWidth = 11; g.beginPath(); g.moveTo(sx, sy); g.lineTo(hx, hy); g.stroke();
-  g.strokeStyle = "#f8dccb"; g.lineWidth = 7; g.stroke();
-  g.save(); g.translate(tx, ty); g.rotate(a); g.imageSmoothingEnabled = 2 * cam.s * cam.dpr < 1; g.drawImage(CafeSprites.ketchup(), -8, 0, 16, 28); g.restore();
-  g.imageSmoothingEnabled = smoothBg(); g.fillStyle = "#d8433f"; for (let i = 0; i < 4; i++) g.fillRect(Math.round(x + 18 + Math.cos(s + i * 0.35) * 7) - 1, Math.round(y + 14 + Math.sin((s + i * 0.35) * 2) * 3), 4, 4);
+  const { x, y } = platePos(map.seats[m.job.seat], "omurice"), s = reduceMotion.matches ? 0 : m.t * 5;
+  const tx = x + 18 + Math.cos(s) * 7, ty = y + 10 + Math.sin(s * 2) * 3;  // 口の先
+  g.save(); g.translate(tx, ty); g.rotate(0.35); g.imageSmoothingEnabled = 1.6 * cam.s * cam.dpr < 1; g.drawImage(CafeSprites.ketchup(), -6.4, 0, 12.8, 22.4); g.restore();
+  g.imageSmoothingEnabled = smoothBg();
 }
 // エモート：アイコンは頭の右上、ひとことは名札の上
 // お出迎えの吹き出しは、出る瞬間に空いている高さを選ぶ（上へ2段まで）。空きがなければ絵文字だけにする
@@ -482,7 +483,7 @@ function drawEmote(e) {
     label(e.text, m.x, hailTop(e) + up, { ...HAIL, inside: seenOnScreen(m) });
     if (e.t < 1.6) { g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1; g.drawImage(CafeSprites.emote(e.after), m.x + 26, m.y - 92 + up, 15 * k, 15 * k); g.imageSmoothingEnabled = true; }
   } else if (e.text) label(e.text, m.x, shooting(m) ? m.y + 56 / cam.s : m.y - 108 - (m === near ? 50 : 25) / cam.s + up, { size: 12, bg: "#fff4d6", ink: "#8a4b12", inside: seenOnScreen(m) });
-  else { g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1; g.drawImage(CafeSprites.emote(e.icon), m.x + 24, m.y - 108 + up, 15 * k, 15 * k); g.imageSmoothingEnabled = true; }
+  else { g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1; g.drawImage(CafeSprites.emote(e.icon), m.x + (shooting(m) ? -58 : 24), m.y - 108 + up, 15 * k, 15 * k); g.imageSmoothingEnabled = true; }
   g.globalAlpha = 1;
 }
 // 着席しているお客さんと、机の上の小物
@@ -559,27 +560,26 @@ function drawShow(t) {
   g.restore();
   g.globalAlpha = a; label("♪ ライブ中（演出）", ...sign, { size: 11, bg: "#fff4d6", ink: "#8a4b12" }); g.globalAlpha = 1;
 }
+// 誰かがステージにいる間は、背景に描かれた「ステージ」の文字を隠す（頭の後ろからはみ出すと、腕のように見えるため）。文字のすぐ上と下の色をなじませて埋める
+let stagePatch = null;
+function hideStageText() {
+  if (!maids.some(onStage)) return;
+  const [x, y, w, h] = map.stage.text;
+  if (!stagePatch) {
+    stagePatch = document.createElement("canvas"); stagePatch.width = w; stagePatch.height = h; const q = stagePatch.getContext("2d");
+    for (let i = 0; i < h; i++) { q.globalAlpha = 1; q.drawImage(bg, x, y - 3, w, 2, 0, i, w, 1); q.globalAlpha = i / (h - 1); q.drawImage(bg, x, y + h, w, 2, 0, i, w, 1); }
+  }
+  g.drawImage(stagePatch, x, y);
+}
 // ---------- チェキ ----------
 const shooting = (m) => !!m.tamb?.photo && m.tamb.phase === "play";  // カメラ係の名札は、カメラとステージに重ならないよう足元に出す
-// フラッシュはステージの周りだけを短く照らす（画面全体は光らせない）。撮れた写真は、少しのあいだふたりの上に浮かべる
+// フラッシュは1回だけ、ステージの周りとカメラを短く照らす（画面全体は光らせない）
 function drawCheki() {
   const P = staff.photo; if (P?.phase !== "pose" || closed) return;
   const { x, y, cheki, sign } = map.stage, still = reduceMotion.matches, shot = staff.SHOTS[P.shots - 1], k = P.shots ? 1 - (P.t - shot) / 0.25 : 0;
   if (k > 0) {
     const a = k * (still ? 0.2 : 0.9), f = (fx, fy, r, b) => { const q = g.createRadialGradient(fx, fy, 0, fx, fy, r); q.addColorStop(0, `rgba(255,250,240,${b})`); q.addColorStop(0.5, `rgba(255,250,240,${b * 0.45})`); q.addColorStop(1, "rgba(255,250,240,0)"); g.fillStyle = q; g.fillRect(fx - r, fy - r, r * 2, r * 2); };
-    f(x, y - 30, 230, a); f(P.cam.x + 4, P.cam.y - 122, 50, a);
-  }
-  const t = P.t - staff.SHOTS.at(-1) - 0.5;
-  if (t > 0) {
-    const e = Math.min(1, t / 0.4), w = 92, h = 108, px = x, py = y - 176 - (still ? 0 : (1 - e) * -40);
-    g.save(); g.globalAlpha = Math.min(1, e, Math.max(0, (staff.POSE - P.t) / 0.4)); g.translate(px, py); if (!still) g.rotate(-0.06 + Math.sin(t * 2) * 0.02);
-    g.fillStyle = "rgb(40 25 45 / .35)"; g.fillRect(-w / 2 + 3, -h / 2 + 4, w, h); g.fillStyle = "#fffdf8"; g.fillRect(-w / 2, -h / 2, w, h);
-    g.fillStyle = "#ffd3e4"; g.fillRect(-39, -47, 78, 72); g.fillStyle = "#ffe9f2"; for (let i = 0; i < 4; i++) g.fillRect(-39 + i * 20, -47, 10, 72);
-    g.beginPath(); g.rect(-39, -47, 78, 72); g.clip(); g.imageSmoothingEnabled = 1.2 * cam.s * cam.dpr < 1;
-    const c = CafeSprites, s = 1.3; g.drawImage(P.maid.sprite("down", 0), -20 - (c.W * s) / 2, -36, c.W * s, c.H * s); g.drawImage(c.guestWalk[P.guest.look]("down", 0), 20 - (c.W * s) / 2, -36, c.W * s, c.H * s);
-    g.restore(); g.save(); g.globalAlpha = Math.min(1, e, Math.max(0, (staff.POSE - P.t) / 0.4)); g.translate(px, py); if (!still) g.rotate(-0.06 + Math.sin(t * 2) * 0.02);
-    g.fillStyle = "#f0578f"; for (const [a, b, n, m] of [[-6, 32, 4, 4], [2, 32, 4, 4], [-8, 35, 16, 4], [-6, 39, 12, 3], [-3, 42, 6, 3]]) g.fillRect(a, b, n, m);  // 手描き風のハート
-    g.restore(); g.imageSmoothingEnabled = smoothBg();
+    f(x, y - 30, 230, a); f(P.cam.x + 25, P.cam.y - 46, 46, a);
   }
   label("チェキ撮影中（演出）", ...sign, { size: 11, bg: "#fff4d6", ink: "#8a4b12" });
 }
@@ -610,13 +610,13 @@ function draw(t) {
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = "#14131d"; g.fillRect(0, 0, cv.width, cv.height);
   g.setTransform(k, 0, 0, k, -Math.round(cam.x * k), -Math.round(cam.y * k));
   g.imageSmoothingEnabled = smoothBg(); g.imageSmoothingQuality = k < 0.7 ? "high" : "low";  // 高品質は重いので、大きく縮小するときだけ
-  g.drawImage(bg, 0, 0);
+  g.drawImage(bg, 0, 0); hideStageText();
 
   // 足元の位置が奥のものから順に描く。家具は背景から切り抜いて重ねる
   const breathe = reduceMotion.matches ? 0 : Math.round(Math.sin(t / 500)) * 1;
   const items = [
     { y: me.y, f: () => drawChar(me, me.dir, me.walk ? 1 + (Math.floor(me.walk * 8) % 2) : 0, 0) },
-    ...maids.map((m, i) => ({ y: m.y, f: () => drawMaid(m, !painting(m) && (talking === m || (near === m && !m.walk) || me.goal === m) ? face(m) : m.dir, m.walk ? 1 + (Math.floor(m.walk * 9) % 2) : 0, m.hop && !reduceMotion.matches ? -m.hop : m.walk ? 0 : i % 2 ? breathe : -breathe) })),
+    ...maids.map((m, i) => ({ y: m.y, f: () => swayed(m, () => drawMaid(m, !painting(m) && (talking === m || (near === m && !m.walk) || me.goal === m) ? face(m) : m.dir, m.walk ? 1 + (Math.floor(m.walk * 9) % 2) : 0, m.hop && !reduceMotion.matches ? -m.hop : m.walk ? 0 : i % 2 ? breathe : -breathe)) })),
     ...maids.filter(painting).map((m) => ({ y: Math.max(m.y, topOf(map.seats[m.job.seat])) + 0.2, f: () => drawKetchup(m) })),
     ...staff.visitors.filter((v) => !v.wait).map((v) => ({ y: v.y + 0.5, f: () => { v.sprite ??= CafeSprites.guestWalk[v.look]; drawChar(v, v.dir, v.walk ? 1 + (Math.floor(v.walk * 9) % 2) : 0, v.hop && !reduceMotion.matches ? -v.hop : 0); } })),
     ...guests.list.flatMap((u) => { const s = map.seats[u.seat]; return [{ y: s.y + 0.6, f: () => drawGuest(u, t) }, { y: topOf(s), f: () => drawItem(u, t) }]; }),
