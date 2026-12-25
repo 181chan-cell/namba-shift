@@ -28,12 +28,15 @@ button:focus-visible { outline: 3px solid #7fd4ff; outline-offset: 2px; }
 .touch #act { display: block; }
 #act.ready { background: rgb(212 47 119 / .88); border-color: #fff; color: #fff; transform: scale(1.06); }
 #act.ready:active { transform: scale(.96); }
-.talking #open-list, .talking .zoom, .talking #act, .talking #stick, .talking #stick-hint { display: none; }
+.banner { position: fixed; top: calc(env(safe-area-inset-top) + 66px); left: 50%; margin: 0; transform: translate(-50%, -10px); padding: 9px 20px; border-radius: 999px; background: rgb(20 19 29 / .85); color: #ffe1ee; font-size: 16px; font-weight: 700; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .3s, transform .3s; }
+.banner.on { opacity: 1; transform: translate(-50%, 0); }
+#look { position: fixed; top: calc(env(safe-area-inset-top) + 114px); left: 50%; transform: translateX(-50%); border-color: #fff; background: #d42f77; color: #fff; font-size: 14px; white-space: nowrap; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.talking #look, .talking .banner, .talking #open-list, .talking .zoom, .talking #act, .talking #stick, .talking #stick-hint { display: none; }
 @media (orientation: landscape) and (max-height: 500px) {
   .zoom { grid-auto-flow: column; top: calc(env(safe-area-inset-top) + 8px); right: calc(env(safe-area-inset-right) + 136px); }
   .zoom button + button { border-top: 0; border-left: 1px solid var(--line); }
 }
-@media (prefers-reduced-motion: reduce) { #stick, #act { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #stick, #act, .banner { transition: none; } }
 .help { position: fixed; left: calc(env(safe-area-inset-left) + 12px); bottom: calc(env(safe-area-inset-bottom) + 14px); max-width: calc(100% - 130px); margin: 0; font-size: 12px; line-height: 1.5; color: #fff; background: rgb(20 19 29 / .8); padding: 8px 12px; border-radius: 10px; pointer-events: none; transition: opacity .4s; }
 .help.off { opacity: 0; }
 .loading { position: fixed; inset: 0; margin: 0; display: grid; place-items: center; color: #fff; background: #14131d; padding: 24px; text-align: center; }
