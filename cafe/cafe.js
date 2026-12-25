@@ -5,11 +5,11 @@ const DEBUG = new URLSearchParams(location.search).has("debug");  // ?debug で�
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const cv = $("view"), g = cv.getContext("2d");
 const CELL = 10, FOOT_W = 11, FOOT_H = 8, SPEED = 260, SCALE = 2.1;  // SCALE: ドット絵1ドット → 背景の何px
-const MAID_RX = 31, MAID_RY = 18;  // メイドの足元の当たり判定（ご主人様の足の大きさ込みの楕円）
+const MAID_RX = 30.6, MAID_RY = 18;  // 足元の当たり判定（ご主人様の足の大きさ込みの楕円）。縦横比は roster.js の RX:RY と同じにする
 const coarse = matchMedia("(pointer: coarse)");
 const GUIDE = () => document.body.classList.contains("touch")
-  ? "床やメイドのタップでも歩けます。2本指で拡大・縮小。お客さんは演出です"
-  : "WASD・矢印キー・クリックで移動。Space / Enter で話す・調べる。ホイールで拡大・縮小。お客さんは演出です";
+  ? "床やメイドのタップでも歩けます。2本指で拡大・縮小。お客さんとステージは演出です"
+  : "WASD・矢印キー・クリックで移動。Space / Enter で話す・調べる。ホイールで拡大・縮小。お客さんとステージは演出です";
 
 let map, bg, db, light, cam = { x: 0, y: 0, s: 1, to: 1, w: 0, h: 0, ox: 0, oy: 0, mode: "auto" };  // to: 目標の倍率, ox/oy: 見回し中のずれ
 let grid, gw, gh, casts = {};
@@ -23,7 +23,7 @@ const DEMO = Q.has("demo");  // ?demo で見本の3人
 const AT = Q.get("at") ? new Date(Q.get("at")).getTime() - Date.now() : 0;  // ?at=2026-12-31T14:30 で時刻を変えて試す
 const clock = () => Date.now() + (AT || 0);
 const STORE = "なんば";
-let data = { fetchedAt: null, days: [] }, shifts = [], rosterKey = "", closed = false, loadError = "";
+let data = { fetchedAt: null, days: [] }, shifts = [], rosterKey = "", tick = 0, how = "first", closed = false, loadError = "";
 const favs = () => { try { return new Set(JSON.parse(localStorage.getItem("favs")) ?? ["なんば|ゆくり"]); } catch { return new Set(); } };
 
 function demoShifts() {
@@ -33,22 +33,25 @@ function demoShifts() {
 function syncRoster() {
   $("slot").hidden = !CafeRoster.onDuty(shifts, clock()).length;
   $("slot").textContent = CafeDialogue.timeKey(clock()) === "ohisama" ? "☀️ お日様" : "🌙 お月様";
+  // しばらく画面を見ていなかった間の出退勤は、歩かせずに入れ替える
+  if (!how && (document.hidden || listOpen || Math.abs(clock() - tick) > 90000)) how = "quick";
+  tick = clock();
   if (talking) return;  // 会話中に相手が消えないよう、終わってから入れ替える
   const now = clock();
   if (DEMO && !CafeRoster.onDuty(shifts, now).length) shifts = demoShifts();
   const placed = CafeRoster.place(shifts, now, map.spots), count = CafeRoster.onDuty(shifts, now).length;
   const mine = favs();
   const key = JSON.stringify([placed.map((p) => [p.name, p.id, p.shift.start, p.shift.end, mine.has(`${STORE}|${p.name}`)]), count, data.fetchedAt, loadError, count ? 0 : CafeRoster.iso(now)]);
-  if (key === rosterKey) return;
+  if (key === rosterKey) { how = loadError ? "quick" : ""; return; }
   rosterKey = key;
-  staff.sync(placed, me, !maids.length);
+  staff.sync(placed, me, how); how = loadError ? "quick" : "";
   maids = staff.list;
   for (const m of maids) {
     m.kind = "maid"; m.fav = mine.has(`${STORE}|${m.name}`); m.last ??= null;
     m.sprite ??= CafeSprites.make(CafeSprites.lookFor(CafeRoster.hash(m.name), casts[`${STORE}|${m.name}`]));
   }
   closed = !count; near = null;
-  if (me.goal?.gone) { me.goal = null; me.path = []; }
+  if (me.goal?.gone || me.goal?.leaving) { me.goal = null; me.path = []; }
   $("staff").textContent = count ? `お給仕中 ${count}人` : "閉店中";
   if (!free(me.x, me.y)) [me.x, me.y] = nearestFree(me.x, me.y);
   renderNotice(now);
@@ -56,7 +59,7 @@ function syncRoster() {
 const seenOnScreen = (p) => { const x = (p.x - cam.x) * cam.s, y = (p.y - cam.y) * cam.s; return x > -80 && x < cam.w + 80 && y > -20 && y < cam.h + 120; };
 function syncGuests() {
   const now = clock(), n = CafeRoster.onDuty(shifts, now).length;
-  guests.sync(now, CafeGuests.want(now, n, CafeRoster.hash(CafeRoster.iso(now) + new Date(now).getHours())), listOpen ? () => false : seenOnScreen, (seat) => staff.list.some((m) => !m.gone && m.job?.seat === seat));
+  guests.sync(now, CafeGuests.want(now, n, CafeRoster.hash(CafeRoster.iso(now) + new Date(now).getHours())), staff, (seat) => staff.list.some((m) => !m.gone && m.job?.seat === seat));
 }
 const dayName = (ms) => {
   const d = new Date(ms), diff = Math.round((new Date(CafeRoster.iso(ms) + "T00:00") - new Date(CafeRoster.iso(clock()) + "T00:00")) / 864e5);
@@ -82,7 +85,9 @@ async function loadShifts() {
 // ---------- 当たり判定と経路 ----------
 const inRect = (x, y, [rx, ry, w, h]) => x >= rx && x <= rx + w && y >= ry && y <= ry + h;
 const pointFree = (x, y) => map.walk.some((r) => inRect(x, y, r)) && !map.solid.some((r) => inRect(x, y, r));
-const maidAt = (x, y) => { const m = maids.find((a) => a.alpha > 0.5 && ((x - a.x) / MAID_RX) ** 2 + ((y - a.y) / MAID_RY) ** 2 < 1); return m && { x: m.x, y: m.y, rx: MAID_RX, ry: MAID_RY }; };
+const maidAt = (x, y) => {  // 歩いているお客さんも含む
+  for (const l of [maids, staff.visitors]) for (const o of l) { if (o.alpha <= 0.5 || o.wait) continue; const a = staff.body(o); if (((x - a.x) / MAID_RX) ** 2 + ((y - a.y) / MAID_RY) ** 2 < 1) return { x: a.x, y: a.y, rx: MAID_RX, ry: MAID_RY }; }
+};
 const still = (x, y) => [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]].every(([a, b]) => pointFree(x + a * FOOT_W, y + b * FOOT_H));  // 家具だけの判定
 const free = (x, y) => !maidAt(x, y) && still(x, y);
 function buildGrid() {
@@ -137,18 +142,20 @@ function findPath(tx, ty) {
 }
 
 // ---------- 話す・調べる ----------
-const targets = () => [...maids.filter((m) => !m.gone && !m.jump), { kind: "board", x: map.board.x, y: map.board.y, stand: map.board.stand, reach: 85 }];
+const canTalk = (m) => !m.gone && !m.jump && !m.wait && !m.leaving;
+const reachOf = (t) => (t.show && t.show.phase !== "go" ? 150 : t.reach);  // ステージの上の人には、下から話しかけられる
+const targets = () => [...maids.filter(canTalk), { kind: "board", x: map.board.x, y: map.board.y, stand: map.board.stand, reach: 85 }];
 function findNear() {
   let hit = null, best = Infinity;
   for (const t of targets()) {
     const d = Math.hypot(t.x - me.x, t.y - me.y);
-    if (d <= t.reach && d < best) { best = d; hit = t; }
+    if (d <= reachOf(t) && d < best) { best = d; hit = t; }
   }
   return hit;
 }
 function interact(t) {
   if (!t) return;
-  if (t.kind === "maid" && (t.gone || t.jump)) return;
+  if (t.kind === "maid" && !canTalk(t)) return;
   me.path = []; me.goal = null; stopInput();
   const dx = t.x - me.x, dy = t.y - me.y;
   me.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
@@ -280,7 +287,7 @@ function tap(px, py) {
   const hit = targets().filter((t) => Math.abs(x - t.x) < pad && y > t.y - 135 && y < t.y + Math.max(15, 12 / cam.s)).sort((a, b) => Math.abs(x - a.x) - Math.abs(x - b.x))[0];
   $("help").classList.add("off");
   if (hit) {
-    if (Math.hypot(hit.x - me.x, hit.y - me.y) <= hit.reach) return interact(hit);
+    if (Math.hypot(hit.x - me.x, hit.y - me.y) <= reachOf(hit)) return interact(hit);
     goTo(hit);
   } else { me.path = findPath(x, y); me.goal = null; me.stuck = me.tries = 0; }
 }
@@ -344,7 +351,7 @@ function step(dt) {
   }
   // スティックや矢印キーでメイドを押し続けたら、よけてもらう
   if (v && Math.hypot(me.x - ox, me.y - oy) < dist * rate * 0.3) {
-    const m = maids.find((a) => !a.gone && Math.hypot((me.x + dx * 8 - a.x) / MAID_RX, (me.y + dy * 8 - a.y) / MAID_RY) < 1.15);
+    const m = [...maids, ...staff.visitors].find((a) => !a.gone && !a.wait && Math.hypot((me.x + dx * 8 - a.x) / MAID_RX, (me.y + dy * 8 - a.y) / MAID_RY) < 1.15);
     if (m && (me.push = (me.push || 0) + dt) > 0.35) { me.push = 0; staff.nudge(m, me, dx, dy); }
   } else me.push = 0;
   if (dx || dy) me.dir = CafeControls.facing(dx, dy, me.dir);
@@ -352,7 +359,7 @@ function step(dt) {
   me.walk = moved ? me.walk + dt * rate : 0;
   if (moved) { const k = Math.exp(-dt * 6); cam.ox *= k; cam.oy *= k; }  // 歩き出したら、見回しからご主人様に戻る
   near = findNear();
-  if (me.goal && !me.path.length) { const t = me.goal; me.goal = null; if (Math.hypot(t.x - me.x, t.y - me.y) <= t.reach + 20) interact(t); }
+  if (me.goal && !me.path.length) { const t = me.goal; me.goal = null; if (Math.hypot(t.x - me.x, t.y - me.y) <= reachOf(t) + 20) interact(t); }
 }
 
 // ---------- 描画 ----------
@@ -412,11 +419,39 @@ function drawGuest(u, t) {
   g.imageSmoothingEnabled = smoothBg(); g.globalAlpha = 1;
 }
 function drawItem(u, t) {
+  if (!u.item) return;  // まだ届いていない
   const s = map.seats[u.seat], [x, y, w] = s.table, c = (t / 1000 + u.phase) % 19, k = 2;
   if (u.item === "drink" && c > 14 && c < 16.5 && !reduceMotion.matches) return;  // 飲んでいる間は手元にある
   g.globalAlpha = u.alpha; g.imageSmoothingEnabled = k * cam.s * cam.dpr < 1;
   g.drawImage(CafeSprites.item(u.item), s.dir === "right" ? x + 6 : x + w - 42, y + 8 - (u.pop && !reduceMotion.matches ? Math.sin(u.pop * Math.PI) * 10 : 0), 18 * k, 16 * k);
   g.imageSmoothingEnabled = smoothBg(); g.globalAlpha = 1;
+}
+// ステージの演出：スポットライト、音符、お客さんのペンライト
+function drawShow(t) {
+  const m = staff.star, p = m?.show?.phase; if (p !== "sing" && p !== "bow") return;
+  const { x: sx, y: sy, sign } = map.stage, s = reduceMotion.matches ? 0 : t / 1000, a = p === "bow" ? Math.max(0, 1 - m.show.t / 2.5) : Math.min(1, m.show.t);
+  g.save(); g.globalCompositeOperation = "lighter";
+  for (const [ox, col] of [[-150, "255,150,205"], [150, "150,205,255"]]) {
+    const q = g.createLinearGradient(sx + ox, sy - 330, m.x, sy);
+    q.addColorStop(0, `rgba(${col},0)`); q.addColorStop(0.4, `rgba(${col},${0.2 * a})`); q.addColorStop(1, `rgba(${col},${0.1 * a})`);
+    g.fillStyle = q; g.beginPath(); g.moveTo(sx + ox - 8, sy - 330); g.lineTo(sx + ox + 8, sy - 330); g.lineTo(m.x + 62, sy); g.lineTo(m.x - 62, sy); g.fill();
+    g.fillStyle = `rgba(${col},${0.16 * a})`; g.beginPath(); g.ellipse(m.x, sy, 66, 18, 0, 0, 7); g.fill();
+  }
+  const cols = ["255,120,180", "120,200,255", "255,220,110", "170,140,255"];
+  for (const u of guests.list) {  // 着席しているお客さんが、ペンライトをゆっくり振る
+    if (u.alpha < 0.9 || u.leave) continue;
+    const q = map.seats[u.seat], d = q.dir === "left" ? -1 : 1, r = d * 0.25 + Math.sin(s * 3 + u.seat) * 0.35, x = q.x + d * 17, y = q.y - 56, ex = x + Math.sin(r) * 34, ey = y - Math.cos(r) * 34, c = cols[u.look];
+    g.lineCap = "round"; g.strokeStyle = `rgba(${c},${0.3 * a})`; g.lineWidth = 13; g.beginPath(); g.moveTo(x + (ex - x) * 0.3, y + (ey - y) * 0.3); g.lineTo(ex, ey); g.stroke();
+    g.globalCompositeOperation = "source-over"; g.strokeStyle = `rgba(${c},${a})`; g.lineWidth = 5; g.stroke(); g.strokeStyle = `rgba(255,255,255,${0.8 * a})`; g.lineWidth = 2; g.stroke(); g.globalCompositeOperation = "lighter";
+  }
+  g.globalCompositeOperation = "source-over";
+  if (p === "sing") for (let i = 0; i < 4; i++) {  // 音符（ドット絵）
+    const k = (s / 3.2 + i / 4) % 1, x = Math.round(sx + [-120, 95, -75, 140][i] + Math.sin(k * 6 + i) * 10), y = Math.round(sy - 40 - k * 95);
+    g.globalAlpha = a * Math.min(1, k * 5, (1 - k) * 3);
+    for (const [col, o] of [["#3a2638", 2], [["#ff8fc0", "#8fd0ff", "#ffd86b", "#c3a8ff"][i], 0]]) { g.fillStyle = col; g.fillRect(x - o, y - o, 8 + o * 2, 6 + o * 2); g.fillRect(x + 6 - o, y - 16 - o, 3 + o * 2, 18 + o * 2); g.fillRect(x + 6 - o, y - 16 - o, 10 + o * 2, 4 + o * 2); }
+  }
+  g.restore();
+  g.globalAlpha = a; label("♪ ステージ演出中", ...sign, { size: 11, bg: "#fff4d6", ink: "#8a4b12" }); g.globalAlpha = 1;
 }
 function drawBoard() {
   const { x, y } = map.board;
@@ -450,7 +485,8 @@ function draw(t) {
   const breathe = reduceMotion.matches ? 0 : Math.round(Math.sin(t / 500)) * 1;
   const items = [
     { y: me.y, f: () => drawChar(me, me.dir, me.walk ? 1 + (Math.floor(me.walk * 8) % 2) : 0, 0) },
-    ...maids.map((m, i) => ({ y: m.y, f: () => drawMaid(m, talking === m || (near === m && !m.walk) || me.goal === m ? face(m) : m.dir, m.walk ? 1 + (Math.floor(m.walk * 9) % 2) : 0, m.walk ? 0 : i % 2 ? breathe : -breathe) })),
+    ...maids.map((m, i) => ({ y: m.y, f: () => drawMaid(m, talking === m || (near === m && !m.walk) || me.goal === m ? face(m) : m.dir, m.walk ? 1 + (Math.floor(m.walk * 9) % 2) : 0, m.hop && !reduceMotion.matches ? -m.hop : m.walk ? 0 : i % 2 ? breathe : -breathe) })),
+    ...staff.visitors.filter((v) => !v.wait).map((v) => ({ y: v.y + 0.5, f: () => { v.sprite ??= CafeSprites.guestWalk[v.look]; drawChar(v, v.dir, v.walk ? 1 + (Math.floor(v.walk * 9) % 2) : 0, 0); } })),
     ...guests.list.flatMap((u) => { const s = map.seats[u.seat]; return [{ y: s.y + 0.6, f: () => drawGuest(u, t) }, { y: s.table[1] + s.table[3] + 0.1, f: () => drawItem(u, t) }]; }),
     ...guests.dirty.map((d) => { const s = map.seats[d.seat]; return { y: s.table[1] + s.table[3] + 0.1, f: () => drawItem({ seat: d.seat, item: "empty", alpha: 1, phase: 0 }, t) }; }),
     { y: map.board.y, f: drawBoard },
@@ -464,6 +500,7 @@ function draw(t) {
   }
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "low";
   CafeLight.paint(g, light, map.size, CafeLight.nightness(clock()), t, { closed, still: reduceMotion.matches });
+  drawShow(t);
   const far = overview();  // 全体表示では名札が重なるので、♡の人だけ残す
   for (const m of maids) if (m.alpha > 0.5 && (!far || m.fav || m === near)) label(m.fav ? `♥ ${m.name}` : m.name, m.x, m.y - 108, m.fav ? { bg: "#ffe1ee", ink: "#b81f60" } : {});
   if (!far) label("シフト掲示板", map.board.x, map.board.y - 82);
@@ -537,6 +574,7 @@ async function getJSON(u) {
     bg = cleanBackground(img); light = CafeLight.build(map, bg);
     [me.x, me.y] = map.spawn; me.sprite = CafeSprites.make(CafeSprites.master);
     staff = CafeStaff.create(map); guests = CafeGuests.create(map.seats); emotes = CafeEmotes.create();
+    if (Q.has("stage")) staff.nextShow = 6;  // ?stage でステージの演出をすぐに試す
     guests.event = (m, kind) => { if (!talking && !overview() && seenOnScreen(m)) emotes.add(m, kind); };
     buildGrid(); syncRoster(); resize(); syncGuests();
     setInterval(() => { syncRoster(); syncGuests(); }, 1000);
