@@ -426,7 +426,7 @@
     // ステージを使う演出は一度に1つ。次の演出まで45秒以上あける
     function stageFree() { api.nextShow = Math.max(api.nextShow, 45); api.nextPhoto = Math.max(api.nextPhoto, 45); }
     // チェキ：集合（gather）→ 撮影（pose）→ 下りる（end）。メイドとお客さんが1人ずつステージに並び、別のメイドが手前から撮る
-    const SHOTS = [3, 6.2], POSE = 11;
+    const SHOTS = [2.6], POSE = 4.8;  // ぱしゃっと撮るのは1回だけ
     function photoTick(dt, held, world) {
       const P = api.photo, on = working();
       if (!P) {
@@ -453,11 +453,11 @@
         if (!ok || P.t > 45) { endPhoto(P); api.nextPhoto = Math.min(api.nextPhoto, 90); }  // 集まれなければ中止
         else if (P.maid.show.phase === "ready" && P.guest.photo.step === "ready" && P.cam.tamb.phase === "play") { P.phase = "pose"; P.t = 0; }
       } else if (P.phase === "pose") {
-        if (!P.said && P.t > 0.8) { P.said = true; world?.event?.(P.cam, "cheese"); }
-        while (P.shots < SHOTS.length && P.t >= SHOTS[P.shots]) P.shots++;
-        const k = P.t - (SHOTS[P.shots - 1] ?? 1e9), hop = k >= 0.3 && k < 1 ? Math.abs(Math.sin(((k - 0.3) / 0.35) * Math.PI)) * 6 : 0;  // 撮れるたびに、ふたりで小さくはねる
+        if (!P.said && P.t > 0.4) { P.said = true; world?.event?.(P.cam, "cheese"); }
+        while (P.shots < SHOTS.length && P.t >= SHOTS[P.shots]) { P.shots++; world?.event?.(P.cam, "shot"); world?.event?.(P.maid, "shine"); }
+        const k = P.t - (SHOTS[P.shots - 1] ?? 1e9), hop = k >= 0.3 && k < 1 ? Math.abs(Math.sin(((k - 0.3) / 0.35) * Math.PI)) * 6 : 0;  // 撮れたら、ふたりで小さくはねる
         if (P.maid.show) P.maid.hop = hop; P.guest.hop = hop;
-        if (!ok || P.t >= POSE) { if (ok) world?.event?.(P.maid, "thanks"); endPhoto(P); }
+        if (!ok || P.t >= POSE) endPhoto(P);
       } else if ((P.maid.gone || !P.maid.show) && (P.guest.gone || !P.guest.photo)) { api.photo = null; stageFree(); }
     }
     function endPhoto(P) {
@@ -552,7 +552,7 @@
       toStage: (o) => root.CafeControls.facing(STAGE.x - o.x, STAGE.y - 40 - o.y, "up"),
       // at のほうを向いて、少しのあいだ立ち止まる
       greet(m, at, t, hop) { m.greet = { x: at.x, y: at.y, t, all: t, hop }; },
-      why: {}, list, visitors, drawAt, grid, gw, gh, clear, route, body, live: null, lastStars: [], nextShow: span(60, 100), photo: null, nextPhoto: span(170, 230), lastIdol: null, lastGuest: null, SHOTS, POSE,
+      why: {}, list, visitors, drawAt, grid, gw, gh, clear, route, body, live: null, lastStars: [], nextShow: span(60, 100), photo: null, nextPhoto: span(170, 230), lastIdol: null, lastGuest: null, SHOTS,
       // メイドが2人以下のライブ・チェキの間は、会計に立てる人がいないので、お客さんは席を立たない
       hold: () => !!(api.live || api.photo) && working().length <= 2, nextTidy: span(120, 300),
       // お客さんを歩いて来させる・帰らせる
@@ -717,15 +717,15 @@
   const ICON = 1.5, TEXT = 2.5, WAIT = 10, MAX = 2;
   const TEXTS = { serve: ["おいしくな〜れ♪", "萌え萌えきゅん♡", "ゆっくりしてね♪", "かんぱ〜い♪"], deliver: ["お待たせしました♪", "どうぞ〜♪"],
     arrive: ["お給仕がんばるよ♪"], leave: ["お先に失礼します♪"], draw: ["おいしくな〜れ♪", "なに描こうかな〜？", "お絵描きするね♪"], thanks: ["ありがと〜♪"], paid: ["いってらっしゃいませ♪"], cheki: ["チェキ撮りましょ♪"], cheese: ["はい、チーズ♪", "いくよ〜、チーズ♪"] };
-  const ICONS = { serve: ["heart", "chat", "sparkle"], deliver: ["sparkle", "heart"], wiped: ["sparkle"], clear: ["sparkle"], pay: ["coin"], draw: ["tomato", "pencil"], drawn: ["heart", "sparkle"], live: ["note", "sparkle"] };
+  const ICONS = { serve: ["heart", "chat", "sparkle"], deliver: ["sparkle", "heart"], wiped: ["sparkle"], clear: ["sparkle"], pay: ["coin"], draw: ["tomato", "pencil"], drawn: ["heart", "sparkle"], live: ["note", "sparkle"], shot: ["camera"], shine: ["sparkle"] };
   function create(rnd = Math.random) {
     const list = [], pick = (a) => a[Math.floor(rnd() * a.length)]; let now = 0;
     return {
       list,
       add(m, kind) {
         const always = TEXTS[kind] && !ICONS[kind];  // 出退勤などのあいさつは、いつも文字で出す
-        const drawing = kind === "draw" || kind === "drawn" || kind === "cheese";  // お絵描きと撮影の合図は続けて出す
-        if (list.some((e) => e.hail && e.m === m) || list.filter((e) => !e.hail).length >= MAX + (drawing ? 1 : 0) || (!drawing && now < (m.quiet ?? 0)) || (!ICONS[kind] && !always)) return null;
+        const drawing = kind === "draw" || kind === "drawn" || kind === "cheese" || kind === "shot" || kind === "shine";  // お絵描きと撮影の合図は続けて出す
+        if (list.some((e) => e.hail && e.m === m) || list.filter((e) => !e.hail).length >= MAX + (kind === "shot" || kind === "shine" ? 3 : drawing ? 1 : 0) || (!drawing && now < (m.quiet ?? 0)) || (!ICONS[kind] && !always)) return null;
         if (kind === "wiped" && rnd() < 0.7) return null;  // 片付けは控えめに
         const text = TEXTS[kind] && (always || rnd() < (kind === "draw" ? 0.7 : 1 / 3)) ? pick(TEXTS[kind]) : null, life = text ? TEXT : ICON;
         const e = { m, text, icon: text ? null : pick(ICONS[kind]), life, t: 0 };
