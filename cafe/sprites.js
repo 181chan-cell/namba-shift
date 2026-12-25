@@ -172,8 +172,24 @@
     { hair: { style: "short", color: "#3f3d42" }, top: "#8c8474", inner: "#bdb8ad", low: "#6a645c" },
     { hair: { style: "bob", color: "#6b5850" }, top: "#a99aa0", inner: "#d5cfcc", low: "#85798a", skirt: true },
     { hair: { style: "semi_long", color: "#4b4344" }, top: "#8f9c94", inner: "#d0d2ca", low: "#74807c", skirt: true },
+    { hair: { style: "short", color: "#6a5546" }, top: "#75859a", inner: "#cfd3d8", low: "#6b665f" },
+    { hair: { style: "short", color: "#35333a" }, top: "#7d8f7c", inner: "#d6d2c4", low: "#545a66" },
+    { hair: { style: "ponytail", color: "#5d4a42" }, top: "#b39a8c", inner: "#dcd3c9", low: "#7c7f8d", skirt: true },
+    { hair: { style: "long", color: "#3d383d" }, top: "#8a8fa8", inner: "#d3d4dc", low: "#6f6a78", skirt: true },
+    { hair: { style: "short", color: "#7a6a60" }, top: "#9b8088", inner: "#d8cccb", low: "#5f6470" },
+    { hair: { style: "bob", color: "#4a3f3c" }, top: "#a9a184", inner: "#dedac9", low: "#7d7568", skirt: true },
   ];
+  // 壁ぎわの席は正面向き。足は机に隠れるので、立ち姿を使う
+  function guestFront(look, frame) {
+    const c = document.createElement("canvas"); c.width = W + 2; c.height = H + 2; const g = c.getContext("2d", { willReadFrequently: true });
+    g.drawImage(guestWalk[look]("down", 0), 0, 0);
+    const p = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x + 1, y + 1, w, h); };
+    if (frame === 1) for (const x of [11, 19]) { p(SKIN, x, 15, 2, 4); p("#3a2430", x, 17, 2, 1); }
+    if (frame === 2) { p("#4c464a", 17, 20, 6, 7); p("#e6eef0", 18, 21, 4, 5); p("#c79a6b", 18, 23, 4, 3); }
+    return c;
+  }
   function guestSheet(look, dir, frame) {
+    if (dir === "down") return guestFront(look, frame);
     const st = GUESTS[look], c = document.createElement("canvas"); c.width = W + 2; c.height = H + 2;
     const g = c.getContext("2d", { willReadFrequently: true });
     if (dir === "left") { g.translate(c.width, 0); g.scale(-1, 1); }
@@ -219,6 +235,7 @@
   const ICONS = {
     heart: ["#e8437f", ".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."],
     chat: ["#6d5a6a", ".......", "######.", ".......", "####...", ".......", "#####.."],
+    coin: ["#d99a1f", "..###..", ".#...#.", "#..#..#", "#..#..#", "#..#..#", ".#...#.", "..###.."],
     sparkle: ["#f0a81c", "..#....", "..#..#.", "#####..", "..#....", "..#.#..", "...###.", "....#.."],
   };
   const emoteCache = {};
