@@ -15,16 +15,17 @@
     v.hair = st.hair.color; v.hi = mix(v.hair, "#ffffff", 0.24); v.lo = mix(v.hair, "#000000", 0.28); v.tip = st.hair.inner || v.lo;
     if (!v.up) backHair(v);
     legs(v);
-    st.maid ? uniform(v) : st.top ? casual(v) : suit(v);
+    st.maid ? uniform(v) : st.cook ? cook(v) : st.top ? casual(v) : suit(v);
     head(v);
     if (v.up) backHair(v);
+    if (st.cook) cap(v);
     if (st.maid) { headdress(v); for (const a of st.accessories) accessory(v, a); }
     outline(g, c);
     return c;
   }
 
   function legs({ p, st, side, step }) {
-    const l = step === 1 ? 2 : 0, r = step === 2 ? 2 : 0, sock = st.maid ? WHITE : st.skirt ? "#f2d5c3" : st.low || "#33415e", shoe = st.maid ? "#2a2230" : st.top ? "#4c464a" : "#e9edf5";
+    const l = step === 1 ? 2 : 0, r = step === 2 ? 2 : 0, sock = st.maid ? WHITE : st.cook ? "#33353f" : st.skirt ? "#f2d5c3" : st.low || "#33415e", shoe = st.maid || st.cook ? "#2a2230" : st.top ? "#4c464a" : "#e9edf5";
     if (side) { p(sock, 13 - l, 37, 3, 7); p(sock, 16 + r, 37, 3, 7); p(shoe, 13 - l, 44, 4, 2); p(shoe, 16 + r, 44, 4, 2); }
     else { p(sock, 12, 37, 3, 7 - l); p(sock, 17, 37, 3, 7 - r); p(shoe, 11, 44 - l, 4, 2); p(shoe, 17, 44 - r, 4, 2); }
   }
@@ -67,6 +68,16 @@
     else { both("#26314a", 7, 24, 3, 8); both(SKIN, 7, 32, 3, 2); if (!up) { p("#f4f6fb", 13, 23, 6, 11); p("#8d4a63", 15, 24, 2, 5); } }
   }
 
+  // キッチンさん：白い調理服と前掛け、ふんわりした白い帽子
+  function cook({ p, both, side, up }) {
+    const coat = "#eef2f7", fold = "#cdd5e0";
+    p(coat, 10, 23, 12, 9); p("#33353f", 11, 34, 10, 4); p(WHITE, 10, 31, 12, 6); p(fold, 10, 30, 12, 1); p(fold, 10, 36, 12, 1);
+    if (side) { p(fold, 13, 24, 4, 8); p(coat, 13, 24, 3, 7); p(SKIN, 13, 32, 4, 2); p("#8fb4d8", 19, 23, 3, 2); }
+    else { both(coat, 7, 24, 3, 7); both(fold, 7, 30, 3, 1); both(SKIN, 7, 31, 3, 2); if (up) { p(fold, 15, 30, 2, 4); p(fold, 14, 32, 4, 1); } else { p("#8fb4d8", 13, 22, 6, 2); p(fold, 14, 26, 1, 1); p(fold, 17, 26, 1, 1); p(fold, 14, 28, 1, 1); p(fold, 17, 28, 1, 1); } }
+  }
+  function cap({ p, side }) {
+    p(WHITE, 11, 0, 10, 1); p(WHITE, 8, 1, 16, 1); p(WHITE, 7, 2, 18, 5); p(WHITE, 8, 7, 16, 1); p("#d5dbe5", 8, 6, 16, 1); p("#d5dbe5", side ? 7 : 20, 3, side ? 3 : 4, 3); p("#eef1f6", 11, 2, 6, 1); p("#c3cad6", 9, 8, 14, 1);
+  }
   // 歩いているお客さんの服
   function casual({ p, both, st, side, up }) {
     const arm = mix(st.top, "#000000", 0.12), skin = "#f2d5c3";
@@ -280,6 +291,8 @@
     note: ["#e8437f", "..#####", "..#...#", "..#...#", "..#...#", ".##..##", "###.###", ".#...#."],
     camera: ["#5b4660", ".###...", "#######", "#..#..#", "#.###.#", "#.###.#", "#..#..#", "#######"],
     coin: ["#d99a1f", "..###..", ".#...#.", "#..#..#", "#..#..#", "#..#..#", ".#...#.", "..###.."],
+    steam: ["#8fa3b8", ".#..#..", "..#..#.", ".#..#..", ".......", "#######", ".#####.", "..###.."],
+    pan: ["#4b4e57", ".......", ".####..", "#....#.", "#.##.##", "#.##.#.", ".####..", "......."],
     sparkle: ["#f0a81c", "..#....", "..#..#.", "#####..", "..#....", "..#.#..", "...###.", "....#.."],
   };
   const emoteCache = {};
@@ -292,5 +305,6 @@
     rows.forEach((r, y) => [...r].forEach((v, x) => { if (v === "#") g.fillRect(x + 4, y + 3, 1, 1); }));
     return (emoteCache[kind] = c);
   }
-  root.CafeSprites = { tray, ketchup, tambourine, camera, emote, guest, guestWalk, item, make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
+  const cooks = [{ cook: true, hair: { style: "short", color: "#3d2f2c" } }, { cook: true, hair: { style: "bun", color: "#5a3a2e" } }].map(make);
+  root.CafeSprites = { cooks, tray, ketchup, tambourine, camera, emote, guest, guestWalk, item, make, W: W + 2, H: H + 2, lookFor, master: { hair: { style: "short", color: "#5b3a2e" } } };
 })(globalThis);
