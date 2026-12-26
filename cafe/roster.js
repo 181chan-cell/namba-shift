@@ -780,3 +780,32 @@
   }
   root.CafeWelcome = { create };
 })(globalThis);
+
+// キッチンさん。厨房の中だけで、決めた立ち位置を行き来する。メイドが料理を取りに来たら、受け渡し口に寄る
+(function (root) {
+  const SPEED = 52;
+  function create(cfg, staff, rnd = Math.random) {
+    const span = (a, b) => a + rnd() * (b - a), pick = (a) => a[Math.floor(rnd() * a.length)];
+    const list = cfg.cooks.map((c, i) => ({ ...c, kind: "cook", look: i, x: c.spots[i % c.spots.length].x, y: c.spots[i % c.spots.length].y, dir: c.spots[i % c.spots.length].face, to: c.spots[i % c.spots.length], alpha: 1, walk: 0, t: span(2, 6), say: span(4, 9) + i * 5, clock: i }));
+    const api = { list, bubble: null, dish: null };
+    api.update = (dt) => {
+      if (api.bubble && (api.bubble.t += dt) >= api.bubble.life) api.bubble = null;
+      api.dish = null;
+      const order = staff.list.find((m) => !m.gone && m.job?.kind === "deliver" && m.job.i === 0 && m.act === "kitchen_counter");
+      for (const c of list) {
+        c.clock += dt;
+        const hand = c.hand && order, to = hand ? c.hand : c.to, dx = to.x - c.x, dy = to.y - c.y, d = Math.hypot(dx, dy), s = SPEED * (hand ? 1.6 : 1) * dt;
+        if (d > 0.5) {
+          c.x += dx / d * Math.min(s, d); c.y += dy / d * Math.min(s, d); c.walk += dt * 0.55; c.cooking = false;
+          c.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up"; continue;
+        }
+        c.walk = 0; c.dir = to.face; c.cooking = !hand;
+        if (hand) { if (order.job.there) api.dish = order.job.item; c.t = span(1.5, 3); continue; }
+        if ((c.say -= dt) <= 0) { c.say = span(11, 19); if (!api.bubble) api.bubble = { m: c, icon: pick(to.icons || ["steam", "pan"]), t: 0, life: 1.8 }; }
+        if ((c.t -= dt) <= 0) { c.t = span(4, 9); c.to = pick(c.spots.filter((p) => p !== c.to)); }
+      }
+    };
+    return api;
+  }
+  root.CafeCooks = { create };
+})(globalThis);
