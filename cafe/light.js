@@ -15,12 +15,8 @@
     q.addColorStop(0, `rgba(${rgb},${a})`); q.addColorStop(0.45, `rgba(${rgb},${a * 0.45})`); q.addColorStop(1, `rgba(${rgb},0)`);
     g.fillStyle = q; g.fillRect(-r, -r, r * 2, r * 2); g.restore();
   }
-  function build(map, bg) {
-    const L = map.light, px = bg.getContext("2d");
-    const cubes = [...map.ceiling, ...L.cubes].map(([x, y, w, h, rgb]) => {
-      const [r, g, b] = px.getImageData(x + 7, y + h - 9, 1, 1).data;  // 照明の色は背景の絵から拾う
-      return { x: x + w / 2, y: y + h / 2, rgb: rgb ?? `${r},${g},${b}` };
-    });
+  function build(map, lamps) {
+    const L = map.light, cubes = lamps.map((l) => ({ x: l.cx * 2, y: l.cy * 2, rgb: l.rgb }));
     const [shade, s] = layer(map.size);
     s.fillStyle = `rgb(${L.ambient})`; s.fillRect(0, 0, ...map.size);
     s.globalCompositeOperation = "lighter";
