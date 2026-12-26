@@ -558,7 +558,7 @@
       // お客さんを歩いて来させる・帰らせる
       enter(g) { visitors.push({ kind: "guest", g, look: g.look, mode: "in", wait: true, spot: "guest", x: DOOR.x, y: DOOR.y, dir: "up", alpha: 0, state: "idle", path: [], target: null, walk: 0, block: 0, tries: 0, ghost: 0, speed: 95, t: 0, rank: 2 + (g.seat % 3) }); },
       exit(g) { if (!visitors.some((v) => v.g === g)) { this.enter(g); Object.assign(visitors.at(-1), { mode: "out", due: list.some((m) => here(m) && !m.leaving) }); } },
-      clearVisitors() { visitors.length = 0; },
+      clearVisitors() { for (const v of visitors) v.gone = true; visitors.length = 0; }  /* 撮影中のお客さんも「帰った」と伝え、チェキが止まったままにならないようにする */,
       // 出勤中の人たちに合わせる。残っている人は今の場所のまま、新しい持ち場へ歩いて向かう
       // how: "first"=最初の表示（その場にいる） "quick"=しばらく見ていなかった（ふわっと替わる） なし=入り口から歩く
       sync(placed, player, how) {
